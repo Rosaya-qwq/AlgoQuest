@@ -21,7 +21,7 @@ from bot.services.problem_random import (
     read_problem_tutorial,
     warm_states_in_background,
 )
-from bot.services.group_config import algo_enabled_for_event, giveup_count_for_event, group_id_from_event
+from bot.services.group_config import algo_enabled_for_event, conversation_key, giveup_count_for_event
 from bot.services.permissions import get_event_user_id, is_group_admin, is_superuser
 
 
@@ -58,7 +58,7 @@ async def handle_giveup(bot: Bot, event: Event, args: Message = CommandArg()) ->
 
     difficulty = DIFFICULTIES_BY_SOURCE[source][difficulty_key]
     reply_prefix = _reply_to_event(event)
-    state_key = f"{group_id_from_event(event) or 'global'}:{source}:{difficulty_key}"
+    state_key = f"{conversation_key(event)}:{source}:{difficulty_key}"
     lock_key = f"{source}:{difficulty_key}"
     user_id = get_event_user_id(event) or "unknown"
     required_votes = giveup_count_for_event(event)

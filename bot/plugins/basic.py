@@ -1,23 +1,20 @@
 from nonebot import on_command, on_message
-from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent, Message, MessageEvent
+from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageEvent
 from nonebot.params import CommandArg
 from nonebot.log import logger
 from nonebot.plugin import PluginMetadata
 from nonebot.rule import Rule
 
 from bot.services.group_config import (
-    format_group_config,
-    get_group_config,
-    group_bot_enabled,
-    group_config_exists,
-    group_id_from_event,
-    init_args_to_config,
-    parse_init_config_args,
-    set_group_config,
+    bot_enabled_for_event,
+    config_exists_for_event,
+    config_for_event,
+    private_user_from_event,
 )
+from bot.services.config_commands import INIT_USAGE, show_config_reply, update_config_reply
 from bot.services.problem_random import difficulty_usage
 from bot.services.help_text import admin_help_text, group_help_text
-from bot.services.permissions import is_group_admin, is_superuser
+from bot.services.permissions import can_manage_config, is_group_admin, is_superuser
 from bot.services.ping import ping_image
 
 
@@ -59,12 +56,11 @@ async def handle_status(bot: Bot, event: Event) -> None:
 
 @help_cmd.handle()
 async def handle_help(bot: Bot, event: Event) -> None:
-    group_id = group_id_from_event(event)
     superuser = is_superuser(event)
-    if not superuser and not group_bot_enabled(group_id):
+    if not superuser and not bot_enabled_for_event(event):
         await help_cmd.finish()
-    config = get_group_config(group_id)
-    help_text = group_help_text(config)
+    config = config_for_event(event)
+    help_text = group_help_text(config, private=private_user_from_event(event) is not None)
     if superuser:
         help_text += "\n\n管理员命令：\n" + admin_help_text()
     elif config.algo_enabled and await is_group_admin(bot, event):
@@ -81,7 +77,7 @@ async def handle_help(bot: Bot, event: Event) -> None:
 
 @ping_cmd.handle()
 async def handle_ping(event: Event) -> None:
-    if not is_superuser(event) and not group_bot_enabled(group_id_from_event(event)):
+    if not is_superuser(event) and not bot_enabled_for_event(event):
         await ping_cmd.finish()
     try:
         image = ping_image()
@@ -100,33 +96,26 @@ async def handle_ping(event: Event) -> None:
 
 @init_cmd.handle()
 async def handle_init(event: Event, args: Message = CommandArg()) -> None:
-    if not is_superuser(event):
+    if not can_manage_config(event):
         await init_cmd.finish()
-    if not isinstance(event, GroupMessageEvent):
-        await init_cmd.finish("只能在群聊中使用 /init。")
-
-    parsed = parse_init_config_args(args.extract_plain_text())
-    if parsed is None:
-        await init_cmd.finish(_init_usage())
-
-    config = init_args_to_config(parsed)
-    set_group_config(event.group_id, config)
-    await init_cmd.finish("已更新当前群配置。\n" + format_group_config(event.group_id, config))
+    try:
+        reply = update_config_reply(event, args.extract_plain_text())
+    except (OSError, ValueError) as exc:
+        logger.warning(f"Cannot update conversation configuration ({type(exc).__name__})")
+        await init_cmd.finish("配置暂时无法写入，或无法识别当前会话对象。")
+    await init_cmd.finish(reply)
 
 
 @config_cmd.handle()
 async def handle_config(event: Event) -> None:
-    if not isinstance(event, GroupMessageEvent):
-        await config_cmd.finish("私聊没有群配置。")
-    if not is_superuser(event) and not group_config_exists(event.group_id):
+    if not can_manage_config(event) and not config_exists_for_event(event):
         await config_cmd.finish()
-    config = get_group_config(event.group_id)
-    await config_cmd.finish(format_group_config(event.group_id, config))
+    try:
+        reply = show_config_reply(event)
+    except (OSError, ValueError):
+        await config_cmd.finish("无法识别当前会话配置。")
+    await config_cmd.finish(reply)
 
 
 def _init_usage() -> str:
-    return (
-        "用法：/init <algo:enable|disable> <rank:self|all> <giveup:count> "
-        "<emoji:enable|disable>\n"
-        "例如：/init algo:enable rank:self giveup:2 emoji:disable"
-    )
+    return INIT_USAGE

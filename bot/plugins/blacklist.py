@@ -8,7 +8,7 @@ from nonebot.params import CommandArg
 from nonebot.plugin import PluginMetadata
 
 from bot.services.blacklist import add_to_blacklist, is_blacklisted, normalize_uid, remove_from_blacklist
-from bot.services.permissions import get_event_user_id, is_superuser
+from bot.services.permissions import get_event_user_id, is_bot_self, is_superuser
 from bot.services.submission import remove_rank_user
 
 
@@ -26,7 +26,7 @@ del_cmd = on_command("del", aliases={"删除榜单"}, priority=4, block=True)
 
 @event_preprocessor
 async def block_blacklisted_users(event: Event) -> None:
-    if is_superuser(event):
+    if is_bot_self(event) or is_superuser(event):
         return
     user_id = get_event_user_id(event)
     if user_id is not None and is_blacklisted(user_id):

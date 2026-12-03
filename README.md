@@ -35,10 +35,27 @@
 - `/pass <cf|at> <难度>`：在当前群 `algo:enable` 时，本群群管理或全局超管回复用户提交消息，强制通过当前题；不能手动输入 uid，一血已产生时无效。
 - `/rank`：在当前群 `algo:enable` 时可用；`rank:self` 时普通用户只能查看自己，`rank:all` 时全体可查看全体排行榜，本群群管理和全局超管始终可查看全体。图片包含头像、用户名、uid、CF/AT rating 和五档难度通过数。
 - `/emoji <表情或ID>`：在当前群 `emoji:enable` 时可用；全局超管任意时刻可用。给本条消息贴同款 QQ 表情；如果引用某条消息，则只给被引用的消息贴表情。群成员单独发送一个 Unicode 表情或 QQ 表情时，也会触发跟贴；全局超管发送 Unicode 表情且贴成功后会自动学习绑定。`/emoji 368` 这类数字会直接作为 SnowLuma / OneBot 表情回应 ID 尝试贴上，不可用时返回“表情不可用”。手动给某条消息贴表情时，机器人会尝试给同一条消息贴同款表情；失败时静默。`/emoji <表情>=<ID>` 可以绑定 Unicode 表情与贴表情 ID，`/emoji <表情>!=<ID>` 删除绑定；绑定左侧必须是单个 Unicode 表情，右侧必须全为数字，变体选择符会被规范化去重。未绑定 Unicode 表情会尝试用 Unicode 十进制码点作为 ID，贴成功后自动绑定。
-- `/init <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable>`：超级管理员覆盖当前群配置。新群默认各功能关闭，除全局超管外不可调用 bot。
-- `/config`：查看当前群配置，输出一行可直接复制执行的 `/init ...` 命令。
+- `/init <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable>`：超级管理员或 Bot 自身账号修改当前群/私聊配置。支持只传部分项，例如 `/init algo:enable`，省略项保持原值。新群和未授权私聊默认各功能关闭。
+- `/config`：查看当前群或私聊配置，附带一行可直接复制执行的 `/init ...` 命令。
 - `/emoji <名称>`：引用单张图片或表情包，使用指定名称作为 QQ 预览摘要重发。例如引用图片发送 `/emoji 1`。引用普通文字时仍按原有规则贴表情回应。
 - `/star`：查询自己的收藏题单；`/star [+|-] <题号>` 添加或移除，省略符号默认添加。也可引用含题号的题解发送 `/star` 收藏、发送 `/star -` 移除。
+
+## @Bot 提醒与私聊授权
+
+群成员在消息中明确 @Bot 时，机器人会**私聊通知 `.env` 中所有有效的 `SUPERUSERS`**，提示群名、群号，以及触发者的群名片/昵称与 QQ 号。Bot 自己发出的消息不会触发提醒，同一消息重复上报不会重复通知；单个超管私聊发送失败不阻断其他超管。提醒不依赖该群 `algo` / `emoji` 开关，黑名单仍按原有规则拦截；需确保 QQ/SnowLuma 允许向超管发私聊。
+
+Bot 自己的 QQ 账号也可以直接修改配置，无需把 Bot QQ 加进 `SUPERUSERS`：
+
+- 在群里用 Bot 账号发送 `/init algo:enable`，开启当前群的算法功能。
+- **用 Bot 账号打开 A 的私聊，向 A 发送 `/init algo:enable`**，只授予 A 在私聊使用 `/cur`、`/submit`、`/rank`、`/star`、`/giveup`、`/help`、`/ping` 的权限。
+- 在 A 的私聊中发送 `/init algo:disable` 撤销其算法私聊权限；其他已配置项保持原值。
+- 发送 `/config` 查看当前群或当前私聊对象的配置。普通用户只可查看自己的已配置会话，不能自行使用 `/init` 开通权限。
+
+**前提：在 SnowLuma 连接此 Bot 的「WS 客户端」配置中开启“上报自身消息”（`reportSelfMessage`）。** 关闭时，Bot 程序收不到你用 Bot QQ 手动发送的命令。项目已支持 SnowLuma 的 `message_sent` 自发消息事件；私聊根据 `target_id` 确定接收者，字段缺失时不会误把权限授予 Bot 自己。程序发出的配置回复带有说明前缀，不会被回传后再次当成 `/init` 执行。
+
+私聊权限按用户独立保存到 `data/group_config/private.json`，群配置仍保存在 `data/group_config/groups.json`。A 的私聊授权不会开启任何群功能，也不会授权其他人，更不会把 A 变成超级管理员。私聊默认放弃票数为 1，投票/冷却与其他会话隔离。题库、当前题目和榜单继续沿用原有共享机制。
+
+超管在自己与 Bot 的私聊中发送 `/init algo:enable`，修改的是这段私聊的权限；给 A 授权应按上面步骤由 Bot 账号在 A 的聊天窗口中发送。
 
 ## 个人图片与题目收藏
 
@@ -1063,7 +1080,7 @@ bash deploy.sh --uninstall
 
 ### 数据实际保存位置
 
-- 当前 Bot 业务数据集中在 `ALGOQUEST_DATA_DIR`，默认项目 `data/`：包括榜单、群配置、黑名单、表情绑定、收藏数据库、题库、题面/题解/配图与 MathJax 缓存。
+- 当前 Bot 业务数据集中在 `ALGOQUEST_DATA_DIR`，默认项目 `data/`：包括榜单、群配置、私聊授权、黑名单、表情绑定、收藏数据库、题库、题面/题解/配图与 MathJax 缓存。
 - `.env` 保存个人设置、API Key、Cookie；`source/` 保存个人 `/ping` 图片，两者独立于 `data/`。
 - SnowLuma/QQ 的登录状态、消息数据库、配置在各自安装/用户目录；清空 Bot 的 `data/` 不会注销 QQ 或清空它们。
 - `.venv/`、`.playwright-browsers/`、`.service/` 属于安装文件；`logs/` 与系统 journal、`__pycache__/`、`.pytest_cache/` 等也在 `data/` 之外。

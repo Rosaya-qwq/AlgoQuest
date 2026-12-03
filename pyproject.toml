@@ -27,6 +27,7 @@ include = ["bot*"]
 
 [tool.nonebot]
 plugins = [
+    "bot.plugins.session_admin",
     "bot.plugins.basic",
     "bot.plugins.problem_random",
     "bot.plugins.submission",

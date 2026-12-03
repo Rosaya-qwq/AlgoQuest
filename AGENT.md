@@ -47,6 +47,15 @@
 - `bot/services/ping.py`：读取同组 `ALGOQUEST_PING_IMAGE_ENABLED/PATH/SUMMARY`，个人图片在 `source/ping.png`，不放进服务器运行数据目录。示例默认关闭，个人 `.env` 可开启。
 - 改动以上功能后运行 `tests/test_stars.py`、`tests/test_emoji_rename.py`、`tests/test_ping.py`、`tests/test_personal_commands.py`。
 
+### 会话配置与提醒
+
+- `bot/plugins/session_admin.py`：处理 Bot 自身发出的 `/init`、`/config`，其他自身消息直接忽略，防止回环。群内明确 @Bot 时私聊通知所有超管。
+- `bot/services/self_events.py`：注册 OneBot `message_sent` 私聊/群聊模型；SnowLuma 自发事件可不含 font。私聊必须从 target_id 取被授权者，不能用 Bot 自己的 user_id。
+- `bot/services/group_config.py`：保留 groups.json，私聊权限独立保存至同目录 private.json；所有功能开关通过 config_for_event 选择会话。部分 `/init` 保留未指定字段，私聊默认放弃票数 1。
+- `bot/services/config_commands.py`：群与私聊共用配置回复逻辑。`/config` 回复必须以说明文字开头，不能直接以 `/init` 开头，否则开启自身上报后会把回复当作管理命令。
+- `bot/services/mention_notifications.py`：使用 original_message 读取被适配器移除的真实 @ 段，按 Bot/群/消息 ID 去重，逐个发送私信；不要把普通私聊授权当作超管身份。
+- 新功能需在 SnowLuma 的 WS 客户端开启 reportSelfMessage。改动后跑 tests/test_session_admin.py、tests/test_group_config.py、tests/test_basic_help.py，测试不得给真实 QQ 联系人发消息。
+
 ### 一键部署
 
 - `deploy.sh`：Ubuntu/Debian + systemd，托管 Bot/SnowLuma、实时安装输出与 journal；支持只看计划、复用 SnowLuma、明确重置项目 data/venv、卸载托管。

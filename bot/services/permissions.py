@@ -18,6 +18,16 @@ def is_superuser(event: Event) -> bool:
     return user_id in set(get_driver().config.superusers)
 
 
+def is_bot_self(event: Event) -> bool:
+    user_id = get_event_user_id(event)
+    self_id = getattr(event, "self_id", None)
+    return user_id is not None and self_id is not None and user_id == str(self_id)
+
+
+def can_manage_config(event: Event) -> bool:
+    return is_bot_self(event) or is_superuser(event)
+
+
 async def is_group_admin_or_superuser(bot: Bot, event: Event) -> bool:
     if is_superuser(event):
         return True
