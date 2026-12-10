@@ -1400,7 +1400,7 @@ bash deploy.sh --uninstall
 - `.venv/`、`.playwright-browsers/`、`.service/` 属于安装文件；`logs/` 与系统 journal、`__pycache__/`、`.pytest_cache/` 等也在 `data/` 之外。
 - 旧版本可能遗留根目录 `guild1.db`、`guild1.db-wal`、`guild1.db-shm`；当前代码不读取这些文件，本次本地清理已移除它们。
 
-托管状态 `Running/active` 仅表示进程已启动。首次全新数据会开始抓题、翻译和预热；等日志出现 `Problem startup ensure finished`，再确认 SnowLuma 的 QQ 与反向 WebSocket 已连通。
+托管状态 `Running/active` 仅表示进程已启动。题库抓取、翻译和缓存预热在后台进行，不阻塞 QQ 和反向 WebSocket 连接；已有完整缓存可以直接使用，缺失档位会继续补齐。`Problem startup ensure finished` 表示首轮预热结束，服务启动和 QQ 连接状态请分别查看 `Application startup complete` 及 OneBot 的连接日志。
 
 ## 远程服务器部署手册（手工步骤与排错）
 

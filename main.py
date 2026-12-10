@@ -17,23 +17,16 @@ driver.register_adapter(OneBotV11Adapter)
 
 @driver.on_startup
 async def ensure_problem_buffers() -> None:
-    from bot.services.problem_random import ensure_all_difficulties_on_startup
-    from bot.services.submission import remove_invalid_rank_users, repair_rank_stats
+    from bot.services.problem_startup import start_problem_startup
 
-    try:
-        from bot.services.practice_migration import upgrade_practice_data
+    start_problem_startup()
 
-        migration = upgrade_practice_data()
-        if migration["stats_changed"] or migration["removed_images"]:
-            logger.info(f"Updated practice data and invalidated old score images: {migration}")
-        removed_user_ids = remove_invalid_rank_users()
-        if removed_user_ids:
-            logger.info(f"Removed invalid rank user ids on startup: {removed_user_ids}")
-        if repair_rank_stats():
-            logger.info("Repaired aggregate rank counters from per-source solved counts")
-        await ensure_all_difficulties_on_startup()
-    except Exception:
-        logger.exception("Unexpected failure while ensuring problem buffers")
+
+@driver.on_shutdown
+async def stop_problem_buffers() -> None:
+    from bot.services.problem_startup import stop_problem_startup
+
+    await stop_problem_startup()
 
 
 @driver.on_startup

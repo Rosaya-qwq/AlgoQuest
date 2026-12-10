@@ -109,6 +109,8 @@
 
 ### 一键部署
 
+- problem_startup.py管理后台题库预热任务，main.py启动不再等待网络抓题/翻译；QQ与HTTP先连接，缓存按原服务锁串行补齐，关机取消预热并传播取消到AI/HTTP。迁移与统计修复仍在首轮预热前执行。首次部署的AQ分组可能淘汰少数旧档位缓存，不能因此卡住整台Bot的消息连接。测试test_problem_startup.py覆盖不阻塞、幂等启动、关机取消和异常。
+
 - 最新部署授权（2026-12-10）：用户要求提交/推送更新、同步服务器并直接修改所需托管服务。允许在 /home/ubuntu/AlgoQuest 更新依赖、改systemd入口和实际重启Bot验证；保留服务器.env中的凭据、data和SnowLuma登录状态。不向QQ联系人发送测试消息，不把.private/或本地同步凭据放进Git；普通同步仍不传.private。先前“不得启动真实Bot”的限制针对离线开发测试，本次实际部署按用户明确授权执行。
 
 - `scripts/run_bot.py`：systemd/WinSW统一入口；每次托管启动/自动重启先执行startup_errors（解释器、.venv、pip check/模块、只读配置、离线Chromium），通过后runpy同进程运行main.py，失败退出2并写托管日志，不能在启动检查联网下载或接QQ/AI。部署时另外预取MathJax；手工直接运行main.py不经过此入口。
