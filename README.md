@@ -253,13 +253,13 @@ Cookie 仅保存在不入 Git 的 `.env` 中，不会写入题解缓存或发送
 ```env
 NICKNAME=["AlgoQuest","算法练习"]
 ALGOQUEST_DISPLAY_NAME=AlgoQuest
-ALGOQUEST_RANKLIST_TITLE="{app_name} Ranklist"
-ALGOQUEST_RANKLIST_SUBTITLE="Ranked by solved count: IMP/H/M/E/CI."
-ALGOQUEST_RANKLIST_FOOTER="Same solved vector shares rank."
+ALGOQUEST_RANKLIST_TITLE="{app_name} AQ Ranklist"
+ALGOQUEST_RANKLIST_SUBTITLE="AQ Rating ↓ · Tie-break: IMP/H/M/E/CI ↓."
+ALGOQUEST_RANKLIST_FOOTER="Same AQ Rating and solved vector share rank."
 ALGOQUEST_USER_RANK_TITLE="{user_name}'s {app_name} Card"
 ```
 
-排行榜排序按各难度通过数进行：`impossible -> hard -> medium -> easy -> check-in`。每档数量会补零拼成内部排序键，并按字典序降序排序；排序键只用于排序，不会显示在榜单图片里。五档通过数为 CF 与 AtCoder 的合计，不计算或展示个人积分。启动时会自动修复旧版排行榜数据，把已有 `source_solved_counts` 重新汇总到总通过数。
+排行榜先按个人 AQ Rating 降序；同分时按 `impossible -> hard -> medium -> easy -> check-in` 的过题数向量降序，分数与向量都相同时并列。五档通过数为 CF 与 AtCoder 练习的合计，图片同时显示整数 AQ Rating 与过题数。个人初始分默认1500，练习只记过题数，比赛才结算Rating。启动时会自动修复旧版练习数据，把已有 `source_solved_counts` 重新汇总到总通过数。
 
 用法：
 
@@ -734,7 +734,7 @@ ALGOQUEST_CONTEST_HELP_EXAMPLE="/contest name:蓝毛杯#0 times:YYYY/MM/DD,HH:MM
 /rating
 ```
 
-比赛命令在私聊中直接可用，不需先 `/init`，也不需提前报名。私聊收到一条有效提交即参赛，最终 0 AC 也纳入榜单和Rating；只看题、空提交、预报名不算参赛。保留 `/cur C000001 A`、`/submit C000001 A 思路` 以及旧的 `/contest problem/submit C000001 序号 ...` 兼容写法。`/rank`、`/ranklist` 的比赛榜必须指定 ID；不带参数的 `/rank` 仍是原练习榜。
+比赛命令在私聊中直接可用，不需先 `/init`，也不需提前报名。私聊收到一条有效提交即参赛，最终 0 AC 也纳入榜单和Rating；只看题、空提交、预报名不算参赛。保留 `/cur C000001 A`、`/submit C000001 A 思路` 以及旧的 `/contest problem/submit C000001 序号 ...` 兼容写法。`/rank`、`/ranklist` 的比赛榜必须指定 ID；不带参数的 `/rank` 显示AQ排行榜。
 
 每条提交按服务端收到命令的时刻计时，截止时刻本身不接收，排队或渲染耗时不计入。支持引用自己的同场同题提交，最多20层、合并48000字符；他人/其他题/其他场的引用无效。同一人某题AC后，取消该题后续排队或在判的提交，不再调用AI、发判定或计WA；其他人和其他题不受影响。比赛判题比练习宽松，只私聊返回 `AC`、`未通过`、`暂未判定`，不给排队提示、错误位置、反例或题解。
 
@@ -782,7 +782,7 @@ CONTEST_GROUP_API_TIMEOUT_SECONDS=10
 AQ_INITIAL_RATING=1500
 ```
 
-新用户有初始分，单场涨跌严格零和且为整数；练习不参与个人Rating。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于零和比赛，留审计记录，不改已开始比赛的赛前Rating快照。
+新用户有初始分，单场涨跌严格零和且为整数；练习不参与个人Rating。普通 `/rank` / `/ranklist` 按个人 AQ Rating 降序，同分按 `IMP → H → M → E → CI` 的练习过题数向量降序；Rating和向量都相同时并列。排行榜纳入有练习过题记录或AQ账户的人，尚无AQ账户的练习用户使用初始分1500（可配置）；0AC参赛者与手动设分用户也可上榜。图片保留练习过题数并显示整数AQ分数；带比赛ID的榜单仍按ACM过题数和罚时排名。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于零和比赛，留审计记录，不改已开始比赛的赛前Rating快照。
 
 ## Contest / Duel Rating 计算核心
 

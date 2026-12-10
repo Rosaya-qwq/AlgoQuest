@@ -316,6 +316,13 @@ def account_rating(bot_id: str,user_id: str) -> int:
         return row["rating"] if row else initial_rating()
 
 
+def account_ratings(bot_id: str) -> dict[str,int]:
+    """Current integer ratings for this bot; querying never enrolls new users."""
+    with connection() as db:
+        return {row["user_id"]:int(row["rating"]) for row in db.execute(
+            "SELECT user_id,rating FROM contest_accounts WHERE bot_id=?",(str(bot_id),))}
+
+
 def has_settlement(cid: int) -> bool:
     with connection() as db:
         _schema(db)

@@ -11,13 +11,13 @@ from nonebot.params import CommandArg
 
 from bot.services.group_config import algo_enabled_for_event, rank_mode_for_event
 from bot.services.permissions import get_event_user_id, is_group_admin, is_superuser
-from bot.services.ranklist import render_ranklist_image, render_user_rank_image
+from bot.services.ranklist import get_rank_entries, render_ranklist_image, render_user_rank_image
 from bot.services.submission import remove_rank_user
 
 
 __plugin_meta__ = PluginMetadata(
     name="排行榜",
-    description="按 solved 字符串输出成功解题用户排行榜图片。",
+    description="按 AQ Rating 降序排名，同分按 IMP/H/M/E/CI 过题数向量排序。",
     usage="/rank",
 )
 
@@ -40,13 +40,13 @@ async def handle_rank(bot: Bot, event: Event, args: Message = CommandArg()) -> N
         can_view_all = superuser or rank_mode_for_event(event) == "all" or await is_group_admin(bot, event)
         if can_view_all:
             user_names = await _resolve_rank_user_names(bot, event)
-            image_path = await render_ranklist_image(user_names=user_names)
+            image_path = await render_ranklist_image(user_names=user_names, bot_id=str(bot.self_id))
         else:
             user_id = get_event_user_id(event)
             if user_id is None:
                 await rank_cmd.finish("没读到你的账号，重新发一下试试。")
             user_names = {user_id: await _resolve_user_name(bot, event, user_id)}
-            image_path = await render_user_rank_image(user_id, user_names=user_names)
+            image_path = await render_user_rank_image(user_id, user_names=user_names, bot_id=str(bot.self_id))
     except Exception:
         logger.exception("Failed to render ranklist")
         await rank_cmd.finish("排行榜没画出来，稍后再试一下。")
@@ -56,9 +56,7 @@ async def handle_rank(bot: Bot, event: Event, args: Message = CommandArg()) -> N
 
 
 async def _resolve_rank_user_names(bot: Bot, event: Event) -> dict[str, str]:
-    from bot.services.submission import get_rank_entries
-
-    entries = get_rank_entries()[:30]
+    entries = get_rank_entries(str(bot.self_id))[:30]
     user_names: dict[str, str] = {}
     for entry in entries:
         user_id = str(entry["user_id"])

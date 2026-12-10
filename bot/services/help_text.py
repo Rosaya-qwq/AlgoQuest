@@ -5,11 +5,11 @@ from bot.services.branding import app_name
 
 
 ADMIN_HELP_TEXT = """/set rating <uid> <整数> - 超管设置用户AQ Rating\n/contest help - 私聊建赛、修改题单和删除比赛\n/giveup <cf|at> <难度> - 直接放弃这题，发题解，再换一道
-/rank - 看所有人的排名，群管理也能用
+/rank - 看AQ排行榜，群管理也能用
 /pass <cf|at> <难度> - 管理员引用用户提交，直接判过并记录解题数
 /add <uid> - 拉黑这个用户
 /remove <uid> - 解除拉黑
-/del <uid> - 超管删除这个用户的榜单记录
+/del <uid> - 超管清除这个用户的练习解题记录
 /init <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable> - 超管或 Bot 自己改这里的配置，只填要改的项就行
 /init algo:enable - 开启这里的算法功能，其他配置不动
 /config - 看这里的配置
@@ -40,7 +40,7 @@ def group_help_text(config: GroupConfig, *, private: bool = False) -> str:
                 "/submit <cf|at> <难度> <思路> - 交思路；补充时可以引用自己的同题提交，支持链式引用",
                 "/star [+-] [题号] - 看收藏、收藏或取消收藏 CF/AT 题目，也可以引用题解",
                 giveup_help,
-                "/rank - 看自己的解题记录" if config.rank_mode == "self" else "/rank - 看所有人的排名",
+                "/rank - 看自己的AQ Rating和解题记录" if config.rank_mode == "self" else "/rank - 看AQ排行榜，同分比五档过题数",
             ]
         )
     if config.emoji_enabled:

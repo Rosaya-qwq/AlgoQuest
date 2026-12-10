@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
@@ -13,7 +14,9 @@ from nonebot.log import logger
 from bot.services.branding import app_name, env_template, env_text
 from bot.services.paths import runtime_data_dir
 from bot.services.problem_random import DIFFICULTIES
-from bot.services.submission import get_rank_entries, get_rank_entry_for_user
+from bot.services.submission import get_rank_entries as get_practice_rank_entries, RANK_DIFFICULTY_ORDER
+from bot.services.contest_play import account_ratings
+from bot.services.contest_store import initial_rating
 
 
 RANKLIST_DIR = runtime_data_dir() / "submissions/ranklist"
@@ -43,8 +46,40 @@ DIFFICULTY_COLORS: dict[str, tuple[int, int, int]] = {
 }
 
 
-async def render_ranklist_image(user_names: dict[str, str] | None = None) -> Path:
-    entries = _with_display_ranks(get_rank_entries())
+def _score_key(entry: dict[str, Any]) -> tuple[int, ...]:
+    counts = entry.get("difficulty_solved_counts") or {}
+    return (int(entry["aq_rating"]), *(int(counts.get(key, 0)) for key in RANK_DIFFICULTY_ORDER))
+
+
+def get_rank_entries(bot_id: str) -> list[dict[str, Any]]:
+    """Combine practice counters and bot-scoped AQ accounts without changing either."""
+    ratings = account_ratings(bot_id)
+    entries = {entry["user_id"]: dict(entry) for entry in get_practice_rank_entries()}
+    for user_id in ratings:
+        entries.setdefault(user_id, {
+            "user_id": user_id,
+            "total_solved": 0,
+            "difficulty_solved_counts": {key: 0 for key in DIFFICULTIES},
+        })
+    initial = initial_rating()
+    result = []
+    for user_id, entry in entries.items():
+        if user_id == str(bot_id) or not re.fullmatch(r"[0-9]{5,12}", user_id):
+            continue
+        entry["aq_rating"] = ratings.get(user_id, initial)
+        result.append(entry)
+    # Stable UID ordering only breaks a complete score tie; such users share rank.
+    result.sort(key=lambda entry: entry["user_id"])
+    result.sort(key=_score_key, reverse=True)
+    return result
+
+
+def get_rank_entry_for_user(user_id: str, *, bot_id: str) -> dict[str, Any] | None:
+    return next((entry for entry in get_rank_entries(bot_id) if entry["user_id"] == str(user_id)), None)
+
+
+async def render_ranklist_image(user_names: dict[str, str] | None = None, *, bot_id: str) -> Path:
+    entries = _with_display_ranks(get_rank_entries(bot_id))
     user_names = user_names or {}
     avatars = await _download_avatars([entry["user_id"] for entry in entries[:30]])
 
@@ -88,13 +123,14 @@ async def render_ranklist_image(user_names: dict[str, str] | None = None) -> Pat
     _draw_text(draw, (MARGIN, height - 52), footer, font_small, MUTED)
 
     RANKLIST_DIR.mkdir(parents=True, exist_ok=True)
-    output_path = RANKLIST_DIR / "ranklist.png"
+    output_path = RANKLIST_DIR / f"ranklist_{bot_id}.png"
     image.save(output_path)
     return output_path
 
 
-async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None = None) -> Path:
-    entry = get_rank_entry_for_user(user_id)
+async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None = None, *, bot_id: str) -> Path:
+    all_entries = _with_display_ranks(get_rank_entries(bot_id))
+    entry = next((entry for entry in all_entries if entry["user_id"] == str(user_id)), None)
     user_names = user_names or {}
     entries = [entry] if entry is not None else []
     avatars = await _download_avatars([user_id] if entry is not None else [])
@@ -125,7 +161,6 @@ async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None
     _draw_text(draw, (MARGIN, 101), _user_rank_subtitle(), font_subtitle, MUTED)
 
     if entries:
-        all_entries = _with_display_ranks(get_rank_entries())
         rank = next(
             (int(item.get("display_rank", 1)) for item in all_entries if item["user_id"] == user_id),
             1,
@@ -150,7 +185,7 @@ async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None
         )
 
     RANKLIST_DIR.mkdir(parents=True, exist_ok=True)
-    output_path = RANKLIST_DIR / f"ranklist_{user_id}.png"
+    output_path = RANKLIST_DIR / f"ranklist_{bot_id}_{user_id}.png"
     image.save(output_path)
     return output_path
 
@@ -218,6 +253,10 @@ def _draw_rank_row(
         font=font_body, fill=MUTED,
     )
 
+    rating_x = x1 + 500
+    _draw_text(draw, (rating_x, y + 20), "AQ Rating", font_small, MUTED)
+    draw.text((rating_x, y + 42), str(int(entry["aq_rating"])), font=font_rank, fill=TEAL)
+
     badge_x = WIDTH - MARGIN - 430
     badge_y = y + 28
     counts = entry["difficulty_solved_counts"]
@@ -249,10 +288,10 @@ def _circle_avatar(avatar: Image.Image) -> Image.Image:
 
 def _with_display_ranks(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ranked: list[dict[str, Any]] = []
-    last_key: str | None = None
+    last_key: tuple[int, ...] | None = None
     current_rank = 0
     for index, entry in enumerate(entries, start=1):
-        key = str(entry.get("solved_rank_key") or "")
+        key = _score_key(entry)
         if key != last_key:
             current_rank = index
             last_key = key
@@ -273,19 +312,19 @@ def _difficulty_label(key: str) -> str:
 
 
 def _ranklist_title() -> str:
-    return env_template("ALGOQUEST_RANKLIST_TITLE", "{app_name} Ranklist", app_name=app_name())
+    return env_template("ALGOQUEST_RANKLIST_TITLE", "{app_name} AQ Ranklist", app_name=app_name())
 
 
 def _ranklist_subtitle() -> str:
-    return env_text("ALGOQUEST_RANKLIST_SUBTITLE", "Ranked by solved vector: IMP/H/M/E/CI.")
+    return env_text("ALGOQUEST_RANKLIST_SUBTITLE", "AQ Rating ↓ · Tie-break: IMP/H/M/E/CI ↓.")
 
 
 def _ranklist_empty_text() -> str:
-    return env_text("ALGOQUEST_RANKLIST_EMPTY_TEXT", "暂无成功解题记录。")
+    return env_text("ALGOQUEST_RANKLIST_EMPTY_TEXT", "暂无练习过题或AQ账户记录。")
 
 
 def _ranklist_footer() -> str:
-    return env_text("ALGOQUEST_RANKLIST_FOOTER", "Same solved vector shares rank.")
+    return env_text("ALGOQUEST_RANKLIST_FOOTER", "Same AQ Rating and solved vector share rank.")
 
 
 def _user_rank_title(user_name: str, user_id: str) -> str:
@@ -299,16 +338,17 @@ def _user_rank_title(user_name: str, user_id: str) -> str:
 
 
 def _user_rank_subtitle() -> str:
-    return env_text("ALGOQUEST_USER_RANK_SUBTITLE", "Only your own accepted-solution record is shown.")
+    return env_text("ALGOQUEST_USER_RANK_SUBTITLE", "AQ Rating and your accepted-solution counts.")
 
 
 def _user_rank_empty_text(user_name: str, user_id: str) -> str:
     return env_template(
         "ALGOQUEST_USER_RANK_EMPTY_TEXT",
-        "{user_name} · uid {user_id} 暂无成功解题记录。",
+        "{user_name} · uid {user_id} 初始 AQ Rating {rating}，暂无排名记录。",
         app_name=app_name(),
         user_name=user_name,
         user_id=user_id,
+        rating=initial_rating(),
     )
 
 def _tint(color: tuple[int, int, int]) -> tuple[int, int, int]:

@@ -43,6 +43,8 @@
 
 ### Contest / Duel Rating 核心
 
+- 普通rank由ranklist.py聚合练习成功解题计数与当前bot的contest_accounts；按整数AQ Rating降序，再按IMP/H/M/E/CI计数向量降序，二者相同共享名次。未有账户的练习用户按AQ_INITIAL_RATING（默认1500）展示，不因看榜创建账户/报名。0AC参赛者/人工设分账户可上榜，排除Bot自身，不串其他Bot的AQ账户。个人卡片、前30昵称/头像来源与全榜同源，图片显示AQ；比赛ID榜继续ACM。练习users.json仍不存Rating。
+
 - `bot/services/rating.py` 为纯计算，不依赖 NoneBot、环境、网络或存储。Perf 与比赛名次独立：`estimate_performance` 用所有题目难度和二元 AC 结果估计整数 Perf；`standing_from_results` 只累加 AC 题罚时，未通过的次数与罚时完全忽略。
 - `calculate_rating_changes` 按通过数降序、AC 总罚时升序比较每一对，排名高者加、低者减，同名次不交换。Perf 只用连续 sigmoid 倍率调幅，默认 floor=.25；必须固定赛前 Rating、共用 K/(N-1)、成对转移，并统一整数配平以严格零和。
 - `rate_contest` 包装两层，2 人直接复用为 Duel。后续持久化必须与练习 users.json 隔离，练习迁移会删除旧 rating 字段；不要顺手重新给 /submit 加分。

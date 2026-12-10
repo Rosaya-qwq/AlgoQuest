@@ -37,6 +37,6 @@ def test_group_help_respects_feature_flags() -> None:
     assert "/giveup <cf|at> <难度>" in algo
     assert "/star [+-] [题号]" in algo
     assert "凑齐 3 人" in algo
-    assert "/rank - 看所有人的排名" in algo
+    assert "/rank - 看AQ排行榜，同分比五档过题数" in algo
     assert "/emoji <表情或ID>" in emoji
     assert "/emoji <名称>" in emoji
