@@ -76,7 +76,7 @@ if ($Plan) {
     exit 0
 }
 if ($env:OS -ne 'Windows_NT') { throw 'Use deploy.sh on Linux.' }
-foreach ($required in @('main.py', 'pyproject.toml', '.env.example', 'scripts\deploy_support.py')) {
+foreach ($required in @('main.py', 'pyproject.toml', '.env.example', 'scripts\deploy_support.py', 'scripts\run_bot.py')) {
     if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot $required) -PathType Leaf)) { throw 'Run the installer from a complete AlgoQuest checkout.' }
 }
 if ($ProjectRoot.StartsWith('\\')) { throw 'Windows services require a local checkout, for example D:\AlgoQuest. Copy or clone the project onto a local disk first.' }
@@ -108,24 +108,30 @@ function Find-Python {
     if ($PythonPath) { $candidates += @{ Program = $PythonPath; Prefix = @() } }
     else {
         $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
-        if ($launcher) { $candidates += @{ Program = $launcher.Source; Prefix = @('-3.12') } }
+        if ($launcher) {
+            foreach ($selector in @('-3.12', '-3.13', '-3.11', '-3')) {
+                $candidates += @{ Program = $launcher.Source; Prefix = @($selector) }
+            }
+        }
         foreach ($name in @('python.exe', 'python3.exe')) {
             $command = Get-Command $name -ErrorAction SilentlyContinue
             if ($command -and $command.Source -notlike '*\Microsoft\WindowsApps\*') {
                 $candidates += @{ Program = $command.Source; Prefix = @() }
             }
         }
-        foreach ($registry in @('HKLM:\SOFTWARE\Python\PythonCore\3.12\InstallPath', 'HKCU:\SOFTWARE\Python\PythonCore\3.12\InstallPath')) {
-            if (Test-Path -LiteralPath $registry) {
-                $properties = Get-ItemProperty -LiteralPath $registry
-                if ($properties.PSObject.Properties['ExecutablePath']) {
-                    $candidates += @{ Program = $properties.ExecutablePath; Prefix = @() }
+        foreach ($version in @('3.12', '3.13', '3.11')) {
+            foreach ($registry in @("HKLM:\SOFTWARE\Python\PythonCore\$version\InstallPath", "HKCU:\SOFTWARE\Python\PythonCore\$version\InstallPath")) {
+                if (Test-Path -LiteralPath $registry) {
+                    $properties = Get-ItemProperty -LiteralPath $registry
+                    if ($properties.PSObject.Properties['ExecutablePath']) {
+                        $candidates += @{ Program = $properties.ExecutablePath; Prefix = @() }
+                    }
                 }
             }
         }
     }
     foreach ($candidate in $candidates) {
-        $arguments = @($candidate.Prefix) + @('-c', 'import sys,struct; assert (3,10)<=sys.version_info<(4,0) and struct.calcsize("P")==8; print(sys.executable)')
+        $arguments = @($candidate.Prefix) + @('-c', 'import sys,struct; assert (3,11)<=sys.version_info<(4,0) and struct.calcsize("P")==8; print(sys.executable)')
         try {
             $result = @(& $candidate.Program @arguments 2>$null)
             if ($LASTEXITCODE -eq 0 -and $result -and (Test-Path -LiteralPath ([string]$result[-1]))) {
@@ -143,7 +149,11 @@ function Assert-ServiceOwner {
     if ($cim.PathName.Trim('"') -ne $expected) {
         throw "Existing service '$ServiceName' uses a different executable. Use its original uninstaller or choose a different -ServiceName."
     }
-    Write-Host "Stopping existing service $ServiceName before changing dependencies..."
+}
+function Stop-ManagedBot {
+    $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $service) { return }
+    Write-Host "Stopping existing service $ServiceName..."
     if ($service.Status -ne 'Stopped') {
         Stop-Service -Name $ServiceName
         $service.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(45))
@@ -209,6 +219,7 @@ function Follow-BotLogs {
 try {
     Assert-ServiceOwner
     if ($Uninstall) {
+        Stop-ManagedBot
         if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
             if (-not (Test-Path -LiteralPath $ServiceExe)) { throw 'The original WinSW executable is missing; restore .service/ before uninstalling.' }
             Invoke-Checked $ServiceExe @('uninstall')
@@ -222,10 +233,10 @@ try {
         return
     }
 
-    Write-Step 'Find Python 3.10+ or install Python 3.12 with winget'
+    Write-Step 'Find Python 3.11+ or install Python 3.12 with winget'
     $PythonExe = Find-Python
     if (-not $PythonExe) {
-        if ($PythonPath) { throw 'The specified -PythonPath is not a working 64-bit Python 3.10+ interpreter.' }
+        if ($PythonPath) { throw 'The specified -PythonPath is not a working 64-bit Python 3.11+ interpreter.' }
         $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
         if (-not $winget) { throw 'Install 64-bit Python 3.12 from python.org, or install App Installer (winget), then rerun.' }
         Invoke-Checked $winget.Source @('install', '--id', 'Python.Python.3.12', '--exact', '--scope', 'machine', '--silent', '--accept-package-agreements', '--accept-source-agreements')
@@ -234,7 +245,12 @@ try {
     }
     Write-Host "Python: $PythonExe"
 
+    $runtimeArguments = @($SupportScript, 'runtime-check')
+    if (-not $RebuildVenv) { $runtimeArguments += @('--venv', (Join-Path $ProjectRoot '.venv')) }
+    Invoke-Checked $PythonExe $runtimeArguments
+
     Write-Step 'Prepare the Python virtual environment'
+    Stop-ManagedBot
     if ($RebuildVenv) { Reset-ProjectDirectory '.venv' }
     Invoke-Checked $PythonExe @('-m', 'venv', (Join-Path $ProjectRoot '.venv'))
     $VenvPython = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
@@ -242,6 +258,7 @@ try {
     Write-Step 'Install/upgrade project dependencies (live pip output)'
     Invoke-Checked $VenvPython @('-m', 'pip', 'install', '--upgrade', 'pip')
     Invoke-Checked $VenvPython @('-m', 'pip', 'install', '-e', $ProjectRoot)
+    Invoke-Checked $VenvPython @($SupportScript, 'dependency-check')
 
     Write-Step 'Validate .env without printing API keys or cookies'
     Invoke-Checked $VenvPython @($SupportScript, 'config')

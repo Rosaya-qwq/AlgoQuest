@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 
 from nonebot import on_command
 from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent, Message, MessageEvent, MessageSegment
@@ -16,10 +17,12 @@ from bot.services.problem_random import (
     read_problem_markdown,
     read_problem_tutorial,
 )
-from bot.services.group_config import algo_enabled_for_event
+from bot.services.group_config import algo_enabled_for_event, conversation_key
+from bot.services.message_refs import reply_message_id
+from bot.services.submission_refs import SubmissionContext, SubmissionInputError, prepare_submission
 from bot.services.permissions import get_event_user_id, is_group_admin, is_superuser
 from bot.services.submission import (
-    apply_rating_update,
+    record_submission_result,
     format_review_message,
     parse_submit_args,
     problem_snapshot_key,
@@ -29,8 +32,8 @@ from bot.services.submission import (
 
 __plugin_meta__ = PluginMetadata(
     name="题解提交评审",
-    description="使用 DeepSeek 根据当前题面和用户题解描述做思路判题，并更新本地 rating。",
-    usage="/submit cf easy 我的做法是...",
+    description="用 AI 评审当前题的解题思路，并记录解题数。",
+    usage="/submit cf easy 我的做法是...；可引用自己的同题提交补充思路",
 )
 
 
@@ -50,6 +53,9 @@ _first_blood_snapshot_keys: set[str] = set()
 
 @submit_cmd.handle()
 async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) -> None:
+    from bot.plugins.contest import try_submit
+    if isinstance(event,MessageEvent) and await try_submit(bot,event,args.extract_plain_text().strip()):
+        await submit_cmd.finish()
     superuser = is_superuser(event)
     if not superuser and not algo_enabled_for_event(event):
         await submit_cmd.finish()
@@ -57,14 +63,11 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
     reply_prefix = _reply_to_event(event)
     user_id = _event_user_id(event)
     if user_id is None:
-        await submit_cmd.finish("无法识别提交用户。")
+        await submit_cmd.finish("没读到你的账号，重新发一下试试。")
 
     source, difficulty_key, solution = parse_submit_args(args.extract_plain_text())
     if source is None or difficulty_key is None:
         await submit_cmd.finish(_submit_usage())
-    if not solution:
-        await submit_cmd.finish("请在难度后写上你的题解或算法描述。\n\n" + _submit_usage())
-
     queue_key = _queue_key(source, difficulty_key)
     sequence = await _reserve_submit_turn(queue_key)
     next_problem = None
@@ -73,20 +76,36 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
         problem = get_current_problem(difficulty_key, source=source)
         if problem is None:
             await submit_cmd.finish(
-                f"当前没有 {source} {DIFFICULTIES_BY_SOURCE[source][difficulty_key].display_name} 难度题目缓存。"
-                f"请先使用 /giveup {source} {difficulty_key} 获取题目。"
+                f"{source} {DIFFICULTIES_BY_SOURCE[source][difficulty_key].display_name} 还没有题。"
+                f"先发 /giveup {source} {difficulty_key} 出一道。"
             )
 
         problem_statement = read_problem_markdown(problem)
         if not problem_statement.strip():
-            await submit_cmd.finish("当前题目的文本缓存不存在，无法进行 AI 评审。请重新 /giveup 获取题目。")
+            await submit_cmd.finish("这题的题面没读到，暂时判不了，重新 /giveup 出一道吧。")
 
-        await submit_cmd.send(reply_prefix + MessageSegment.text("已加入提交队列，将严格按提交顺序评审。"))
+        try:
+            prepared = prepare_submission(
+                SubmissionContext(
+                    bot_id=str(bot.self_id), user_id=user_id, conversation=conversation_key(event),
+                    source=source, difficulty=difficulty_key,
+                    snapshot=problem_snapshot_key(difficulty_key, problem, source),
+                ),
+                message_id=event.message_id, text=solution, reply_id=reply_message_id(event),
+            )
+        except SubmissionInputError as exc:
+            await submit_cmd.finish(reply_prefix + MessageSegment.text(str(exc).strip()))
+        except (OSError, sqlite3.Error):
+            logger.warning("Cannot save or resolve submission references")
+            await submit_cmd.finish("提交记录暂时读写不了，稍后再试一下。")
+        solution = prepared.text
+        notices = [prepared.notice] if prepared.notice else []
+        if prepared.referenced_count:
+            notices.append(f"带上了你前面 {prepared.referenced_count} 条提交。")
+        queued = _submit_queues[queue_key][0] != sequence
+        notices.append("前面还有提交在判，排到你会继续。" if queued else "收到，正在判。")
+        await submit_cmd.send(reply_prefix + MessageSegment.text("\n".join(notices)))
         await _wait_submit_turn(queue_key, sequence)
-        await submit_cmd.send(
-            reply_prefix
-            + MessageSegment.text("正在评审本次提交的关键算法或构造、证明思路和复杂度，请稍候。")
-        )
         try:
             review = await review_submission(
                 problem=problem,
@@ -97,29 +116,21 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
                 difficulty_key=difficulty_key,
             )
             snapshot_key = problem_snapshot_key(difficulty_key, problem, source=source)
-            rating_eligible = snapshot_key not in _first_blood_snapshot_keys
-            no_rating_reason = ""
-            if not rating_eligible:
-                no_rating_reason = "本题一血已产生；本次只返回判题结果，不增加 rating。"
-            rating_update = apply_rating_update(
-                user_id=user_id,
-                source=source,
-                difficulty_key=difficulty_key,
-                problem=problem,
-                review=review,
-                rating_eligible=rating_eligible,
-                no_rating_reason=no_rating_reason,
+            first_blood = snapshot_key not in _first_blood_snapshot_keys
+            submission_update = record_submission_result(
+                user_id=user_id, source=source, difficulty_key=difficulty_key,
+                problem=problem, review=review,
             )
-            if review.accepted and rating_eligible:
+            if review.accepted and first_blood:
                 _first_blood_snapshot_keys.add(snapshot_key)
                 try:
                     next_problem = await advance_problem(difficulty_key, source=source)
                 except Exception as exc:
                     refresh_error = exc
                     logger.exception("Failed to refresh next problem after first blood submit")
-        except Exception as exc:
+        except Exception:
             logger.exception("Failed to review submission")
-            await submit_cmd.finish(f"提交评审失败：{exc}")
+            await submit_cmd.finish("这次判题出错了，没记入结果，稍后再交一下。")
 
         await submit_cmd.send(
             reply_prefix
@@ -128,7 +139,7 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
                     difficulty_key=difficulty_key,
                     problem=problem,
                     review=review,
-                    rating_update=rating_update,
+                    submission_update=submission_update,
                 )
             )
         )
@@ -137,15 +148,15 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
             await send_solution_image(bot, event, problem)
 
         if refresh_error is not None:
-            await submit_cmd.finish(f"本题已通过，但刷新下一题失败：{refresh_error}")
+            await submit_cmd.finish("这题已经过了，但下一题没换出来，稍后用 /giveup 再试一下。")
 
         if next_problem is not None:
             try:
-                await submit_cmd.send(reply_prefix + MessageSegment.text("已刷新下一题："))
+                await submit_cmd.send(reply_prefix + MessageSegment.text("下一题："))
                 await send_problem_image(bot, event, next_problem)
-            except Exception as exc:
+            except Exception:
                 logger.exception("Failed to send next problem image after first blood submit")
-                await submit_cmd.finish(f"本题已通过，但发送下一题图片失败：{exc}")
+                await submit_cmd.finish("这题已经过了，但下一题的图片没发出来，用 /cur 再看一下。")
     finally:
         await _leave_submit_turn(queue_key, sequence)
 
@@ -160,40 +171,39 @@ async def handle_pass(bot: Bot, event: Event, args: Message = CommandArg()) -> N
 
     source, difficulty_key, extra_arg = parse_submit_args(args.extract_plain_text())
     if source is None or difficulty_key is None:
-        await pass_cmd.finish("用法：回复用户提交消息，发送 /pass <cf|at> <难度>\n\n" + difficulty_usage("/pass"))
+        await pass_cmd.finish("引用要通过的提交，再发 /pass <cf|at> <难度>\n\n" + difficulty_usage("/pass"))
     if extra_arg.strip():
-        await pass_cmd.finish("用法：回复用户提交消息，发送 /pass <cf|at> <难度>。不能手动输入 uid。")
+        await pass_cmd.finish("引用要通过的提交，再发 /pass <cf|at> <难度>，不用填 uid。")
     if not _has_reply(event):
-        await pass_cmd.finish("请回复用户提交消息使用 /pass，不能直接输入 uid 通过。")
+        await pass_cmd.finish("先引用要通过的那条提交，再发 /pass，不用填 uid。")
 
     problem = get_current_problem(difficulty_key, source=source)
     if problem is None:
-        await pass_cmd.finish(f"当前没有 {source} {difficulty_key} 题目缓存。")
+        await pass_cmd.finish(f"{source} {difficulty_key} 还没有题。")
 
     if not (superuser or await is_group_admin(bot, event)):
         await pass_cmd.finish()
 
     snapshot_key = problem_snapshot_key(difficulty_key, problem, source=source)
     if _is_reply_to_bot(bot, event):
-        await pass_cmd.finish("不能回复机器人消息使用 /pass；请回复用户提交消息。")
+        await pass_cmd.finish("要引用用户自己的提交，不能引用机器人的回复。")
 
     user_id = _extract_reply_user_id(event)
     if user_id is None:
-        await pass_cmd.finish("无法识别被回复消息的用户。")
+        await pass_cmd.finish("没读到这条提交是谁发的，重新引用一下。")
     if user_id == str(bot.self_id):
-        await pass_cmd.finish("不能给机器人账号执行 /pass。")
+        await pass_cmd.finish("不能给机器人自己判通过。")
 
     if snapshot_key in _first_blood_snapshot_keys:
-        await pass_cmd.finish("本题一血已产生，/pass 无效。")
+        await pass_cmd.finish("这题的一血已经有人拿了，不能再 /pass。")
 
     review = _forced_accept_review()
-    rating_update = apply_rating_update(
+    submission_update = record_submission_result(
         user_id=user_id,
         source=source,
         difficulty_key=difficulty_key,
         problem=problem,
         review=review,
-        rating_eligible=True,
     )
     _first_blood_snapshot_keys.add(snapshot_key)
     await pass_cmd.send(
@@ -203,18 +213,18 @@ async def handle_pass(bot: Bot, event: Event, args: Message = CommandArg()) -> N
                 difficulty_key=difficulty_key,
                 problem=problem,
                 review=review,
-                rating_update=rating_update,
+                submission_update=submission_update,
             )
         )
     )
     await send_solution_image(bot, event, problem)
     try:
         next_problem = await advance_problem(difficulty_key, source=source)
-    except Exception as exc:
+    except Exception:
         logger.exception("Failed to refresh next problem after /pass")
-        await pass_cmd.finish(f"已强制通过，但刷新下一题失败：{exc}")
+        await pass_cmd.finish("已经判过了，但下一题没换出来，稍后用 /giveup 再试一下。")
 
-    await pass_cmd.send(_reply_to_event(event) + MessageSegment.text("已刷新下一题："))
+    await pass_cmd.send(_reply_to_event(event) + MessageSegment.text("下一题："))
     await send_problem_image(bot, event, next_problem)
     await pass_cmd.finish()
 
@@ -261,13 +271,13 @@ def _forced_accept_review():
         verdict="ACCEPTED",
         score=1.0,
         confidence=1.0,
-        sample_simulation="管理员强制通过。",
+        sample_simulation="管理员判过了。",
         extra_tests=[],
-        proof_check="管理员强制通过。",
-        complexity_check="管理员强制通过。",
+        proof_check="管理员判过了。",
+        complexity_check="管理员判过了。",
         issues=[],
         suggestions=[],
-        summary="管理员强制通过。",
+        summary="管理员判过了。",
     )
 
 
@@ -302,7 +312,8 @@ def _reply_to_event(event: Event) -> Message:
 
 def _submit_usage() -> str:
     return (
-        "用法：/submit <cf|at> <难度> <题解描述>\n"
-        "例如：/submit cf easy 我先排序，然后用双指针维护...\n\n"
+        "用法：/submit <cf|at> <难度> <思路>\n"
+        "例如：/submit cf easy 我先排序，然后用双指针维护...\n"
+        "补充思路可以引用自己这道题之前的提交，支持链式引用。\n\n"
         + difficulty_usage()
     )

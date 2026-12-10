@@ -173,14 +173,14 @@ def solution_message_problem(bot_id: str, message_id: int | str) -> ProblemId | 
 
 def format_star_pages(problems: list[ProblemId]) -> list[str]:
     if not problems:
-        return ["你的收藏题单为空。使用 /star CF2062A 或 /star AT_arc017_1 添加，也可引用题解消息发送 /star。"]
+        return ["还没收藏题目。可以发 /star CF2062A，也可以引用题解发 /star。"]
     pages: list[str] = []
-    lines = [f"你的收藏题单（共 {len(problems)} 题）："]
+    lines = [f"你收藏的题目（{len(problems)} 题）："]
     for index, problem in enumerate(problems, 1):
         line = f"{index}. {problem.canonical}\n{problem.url}"
         if sum(len(item) + 1 for item in lines) + len(line) > 1800:
             pages.append("\n".join(lines))
-            lines = ["你的收藏题单（续）："]
+            lines = ["接上面的收藏："]
         lines.append(line)
     pages.append("\n".join(lines))
     return pages

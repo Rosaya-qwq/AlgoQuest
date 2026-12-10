@@ -21,5 +21,6 @@ dist/
 .coverage
 .agents/
 .codex/
+.private/
 napcat.sh
 .repo-git/

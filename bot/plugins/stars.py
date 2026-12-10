@@ -16,7 +16,7 @@ from bot.services.stars import (
     parse_star_args, solution_message_problem, update_star,
 )
 
-__plugin_meta__ = PluginMetadata(name="题目收藏", description="每位用户独立收藏 CF / AtCoder 题目。", usage="/star [+-] [题号]")
+__plugin_meta__ = PluginMetadata(name="题目收藏", description="收藏自己想留的 CF / AtCoder 题目。", usage="/star [+-] [题号]")
 star_cmd = on_command("star", aliases={"收藏题目"}, priority=5, block=True)
 USAGE = "用法：/star 查询；/star [+|-] CF2062A 或 AT_arc017_1；也可引用题解发送 /star 或 /star -。"
 
@@ -37,7 +37,7 @@ async def handle_star(bot: Bot, event: MessageEvent, args: Message = CommandArg(
         else:
             problem = normalize_problem_id(identifier) if identifier else None
             if identifier and problem is None:
-                await star_cmd.finish("题号格式无效。" + USAGE)
+                await star_cmd.finish("这个题号格式不对。" + USAGE)
             if not identifier:
                 if quoted_id is None:
                     await star_cmd.finish(USAGE)
@@ -47,19 +47,19 @@ async def handle_star(bot: Bot, event: MessageEvent, args: Message = CommandArg(
                         message = await quoted_message(bot, event)
                     except Exception as exc:
                         logger.warning(f"Cannot read quoted message for /star ({type(exc).__name__})")
-                        await star_cmd.finish("无法读取引用消息，请直接输入题号。" + USAGE)
+                        await star_cmd.finish("这条引用读不到，直接填题号吧。" + USAGE)
                     candidates = extract_problem_ids(message_text(message)) if message else []
                     if len(candidates) != 1:
-                        detail = "引用消息包含多个题号，请直接指定其中一个。" if candidates else "未找到 CF/AT 题号；旧的纯图片题解请直接输入题号。"
+                        detail = "这条引用里有几个题号，直接填你要的那个吧。" if candidates else "没找到 CF/AT 题号，旧的纯图片题解需要直接填题号。"
                         await star_cmd.finish(detail + USAGE)
                     problem = candidates[0]
             changed = update_star(user_id, problem, add=action == "+")
             if action == "+":
-                result = "已加入你的收藏题单" if changed else "已在你的收藏题单中"
+                result = "收藏了" if changed else "已经收藏过了"
             else:
-                result = "已从你的收藏题单移除" if changed else "不在你的收藏题单中"
+                result = "取消收藏了" if changed else "没有收藏过"
             await star_cmd.send(f"{problem.canonical} {result}。")
     except (OSError, sqlite3.Error) as exc:
         logger.warning(f"Cannot update/read problem bookmarks ({type(exc).__name__})")
-        await star_cmd.finish("收藏题单暂时无法读写，请稍后重试。")
+        await star_cmd.finish("收藏记录暂时读写不了，稍后再试一下。")
     await star_cmd.finish()

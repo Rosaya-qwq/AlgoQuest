@@ -20,7 +20,7 @@ from bot.services.ping import ping_image
 
 __plugin_meta__ = PluginMetadata(
     name="基础指令",
-    description="提供机器人连通性测试和帮助指令。",
+    description="查看帮助，看看机器人在不在。",
     usage="/help\n/ping\n/giveup <cf|at> <难度>\n/cur <cf|at> <难度>\n/submit <cf|at> <难度> <题解描述>\n/rank",
 )
 
@@ -45,9 +45,9 @@ async def handle_status(bot: Bot, event: Event) -> None:
     try:
         status = await bot.call_api("get_status")
     except Exception:
-        await status_cmd.finish("SnowLuma 状态查询失败。")
+        await status_cmd.finish("没查到 SnowLuma 的状态，稍后再试一下。")
     if not isinstance(status, dict):
-        await status_cmd.finish("SnowLuma 状态查询失败。")
+        await status_cmd.finish("没查到 SnowLuma 的状态，稍后再试一下。")
     online = "在线" if status.get("online") else "离线"
     seconds = status.get("time")
     uptime = f"，运行 {int(seconds)} 秒" if isinstance(seconds, (int, float)) and seconds >= 0 else ""
@@ -66,9 +66,9 @@ async def handle_help(bot: Bot, event: Event) -> None:
     elif config.algo_enabled and await is_group_admin(bot, event):
         help_text += (
             "\n\n群管理命令：\n"
-            "/giveup <cf|at> <难度> - 直接放弃当前题并刷新\n"
-            "/pass <cf|at> <难度> - 回复用户提交消息，强制当前题通过\n"
-            "/rank - 查看全体排行榜卡片"
+            "/giveup <cf|at> <难度> - 直接放弃这题，换下一题\n"
+            "/pass <cf|at> <难度> - 引用用户提交，直接判过\n"
+            "/rank - 看所有人的排名"
         )
     if config.algo_enabled:
         help_text += "\n\n" + difficulty_usage()
@@ -102,7 +102,7 @@ async def handle_init(event: Event, args: Message = CommandArg()) -> None:
         reply = update_config_reply(event, args.extract_plain_text())
     except (OSError, ValueError) as exc:
         logger.warning(f"Cannot update conversation configuration ({type(exc).__name__})")
-        await init_cmd.finish("配置暂时无法写入，或无法识别当前会话对象。")
+        await init_cmd.finish("配置没改成，可能没读到群号或私聊对象，也可能是文件写不了。")
     await init_cmd.finish(reply)
 
 
@@ -113,7 +113,7 @@ async def handle_config(event: Event) -> None:
     try:
         reply = show_config_reply(event)
     except (OSError, ValueError):
-        await config_cmd.finish("无法识别当前会话配置。")
+        await config_cmd.finish("没读到这里的配置。")
     await config_cmd.finish(reply)
 
 

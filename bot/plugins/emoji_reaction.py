@@ -41,7 +41,7 @@ async def handle_emoji(bot: Bot, event: MessageEvent, args: Message = CommandArg
             message = await quoted_message(bot, event)
         except Exception as exc:
             logger.warning(f"Cannot read quoted image for /emoji ({type(exc).__name__})")
-            await emoji_cmd.finish("无法读取引用消息，请重新引用图片或表情包。")
+            await emoji_cmd.finish("这条引用读不到，重新引用一下图片或表情包。")
         try:
             media = quoted_media(message) if message is not None else None
             renamed = renamed_media(media, args.extract_plain_text()) if media is not None else None
@@ -54,7 +54,7 @@ async def handle_emoji(bot: Bot, event: MessageEvent, args: Message = CommandArg
                 await bot.send(event, Message(renamed))
             except Exception as exc:
                 logger.warning(f"Cannot resend renamed emoji ({type(exc).__name__})")
-                await emoji_cmd.finish("重发失败：当前 QQ 桥接可能不支持该表情，或原图地址已失效。")
+                await emoji_cmd.finish("这个表情没发出来，可能是原图失效了，或者 SnowLuma 不支持。")
             await emoji_cmd.finish()
     binding_action = parse_emoji_binding_action(args)
     if binding_action is not None:
@@ -62,12 +62,12 @@ async def handle_emoji(bot: Bot, event: MessageEvent, args: Message = CommandArg
             await emoji_cmd.finish()
         if binding_action.action == "bind":
             changed = set_unicode_emoji_binding(binding_action.emoji, binding_action.emoji_id)
-            suffix = "已绑定" if changed else "绑定未变化"
+            suffix = "已绑定" if changed else "已经绑过了"
             await emoji_cmd.finish(f"{suffix}：{binding_action.emoji} = {binding_action.emoji_id}")
         removed = remove_unicode_emoji_binding(binding_action.emoji, binding_action.emoji_id)
         if removed:
             await emoji_cmd.finish(f"已删除绑定：{binding_action.emoji} != {binding_action.emoji_id}")
-        await emoji_cmd.finish("没有找到对应绑定。")
+        await emoji_cmd.finish("没找到这个绑定。")
 
     if not superuser and not emoji_enabled_for_event(event):
         await emoji_cmd.finish()

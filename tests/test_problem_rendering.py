@@ -218,45 +218,34 @@ def test_deepseek_markdown_parser_accepts_hash_heading_levels() -> None:
     ]
 
 
-def test_deepseek_uses_one_model_for_all_tasks(monkeypatch) -> None:
+def test_deepseek_uses_configured_model_for_all_tasks(monkeypatch) -> None:
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-v4-pro")
-    monkeypatch.setenv("DEEPSEEK_TRANSLATION_MODEL", "custom-translation-model")
-    monkeypatch.setenv("DEEPSEEK_JUDGE_MODEL_IMPOSSIBLE", "deepseek-v4-pro")
+    monkeypatch.setenv("DEEPSEEK_TRANSLATION_MODEL", "ignored-legacy-override")
+    monkeypatch.setenv("DEEPSEEK_JUDGE_MODEL_IMPOSSIBLE", "ignored-legacy-override")
 
-    client = DeepSeekClient()
-
-    assert client._model == "deepseek-flash"
-    from bot.services.deepseek import deepseek_model_for
-    assert deepseek_model_for("judge", "impossible") == "deepseek-flash"
-    assert deepseek_model_for("solution", "hard") == "deepseek-flash"
-
-
-def test_deepseek_defaults_use_flash_for_every_difficulty(monkeypatch) -> None:
     from bot.services.deepseek import deepseek_model_for
 
-    for key in (
-        "DEEPSEEK_MODEL",
-        "DEEPSEEK_JUDGE_MODEL",
-        "DEEPSEEK_SOLUTION_MODEL",
-        "DEEPSEEK_JUDGE_MODEL_EASY",
-        "DEEPSEEK_JUDGE_MODEL_HARD",
-        "DEEPSEEK_SOLUTION_MODEL_EASY",
-        "DEEPSEEK_SOLUTION_MODEL_HARD",
-    ):
-        monkeypatch.delenv(key, raising=False)
-
-    assert deepseek_model_for("judge", "easy") == "deepseek-flash"
-    assert deepseek_model_for("solution", "medium") == "deepseek-flash"
-    assert deepseek_model_for("judge", "hard") == "deepseek-flash"
-    assert deepseek_model_for("solution", "hard") == "deepseek-flash"
-    assert deepseek_model_for("judge", "impossible") == "deepseek-flash"
-    assert deepseek_model_for("solution", "impossible") == "deepseek-flash"
+    assert DeepSeekClient()._model == "deepseek-v4-pro"
+    assert deepseek_model_for("judge", "impossible") == "deepseek-v4-pro"
+    assert deepseek_model_for("solution", "hard") == "deepseek-v4-pro"
 
 
-def test_deepseek_legacy_model_names_map_to_flash(monkeypatch) -> None:
+def test_deepseek_defaults_use_v41_flash_for_every_task(monkeypatch) -> None:
     from bot.services.deepseek import deepseek_model_for
 
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+    for task in ("translation", "judge", "solution"):
+        for difficulty in ("easy", "medium", "hard", "impossible"):
+            assert deepseek_model_for(task, difficulty) == "deepseek-flash"
+    monkeypatch.setenv("DEEPSEEK_MODEL", "  ")
+    assert deepseek_model_for("judge") == "deepseek-flash"
+
+
+def test_deepseek_legacy_per_task_overrides_remain_ignored(monkeypatch) -> None:
+    from bot.services.deepseek import deepseek_model_for
+
+    monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-flash")
     monkeypatch.setenv("DEEPSEEK_JUDGE_MODEL_IMPOSSIBLE", "deepseek-v4-pro")
     monkeypatch.setenv("DEEPSEEK_TRANSLATION_MODEL", "deepseek-v4-flash")
 
@@ -308,6 +297,10 @@ def test_atcoder_problem_pool_keeps_only_regular_contests(monkeypatch) -> None:
         },
     }
     monkeypatch.setattr(problem_random, "_load_atcoder_cache", lambda: payload)
+    from bot.services import aq_rating
+    monkeypatch.setattr(aq_rating, "difficulty_ratings", lambda: {
+        ("at", key): 1200 for key in payload["problems"]
+    })
 
     refs = asyncio.run(problem_random._load_atcoder_problem_pool(problem_random.ATCODER_DIFFICULTIES["easy"]))
 
@@ -673,6 +666,8 @@ def test_refresh_all_difficulties_writes_cur_and_next(monkeypatch, tmp_path: Pat
 
 
 def test_ensure_difficulty_buffer_keeps_existing_slots(monkeypatch, tmp_path: Path) -> None:
+    from bot.services import aq_rating
+    monkeypatch.setattr(aq_rating, "get_problem_rating", lambda source, key: {"1A": 1200, "2B": 1300}.get(key))
     monkeypatch.setattr(problem_random, "STATE_DIR", tmp_path / "states")
     monkeypatch.setattr(problem_random, "RENDERED_DIR", tmp_path / "rendered")
     monkeypatch.setattr(problem_random, "ATCODER_STATE_DIR", tmp_path / "at-states")
@@ -786,6 +781,8 @@ def test_rendered_problem_still_requires_statement_and_image(tmp_path: Path) -> 
 
 
 def test_ensure_difficulty_buffer_fills_missing_next(monkeypatch, tmp_path: Path) -> None:
+    from bot.services import aq_rating
+    monkeypatch.setattr(aq_rating, "get_problem_rating", lambda source, key: {"1A": 1200, "2B": 1300}.get(key))
     monkeypatch.setattr(problem_random, "STATE_DIR", tmp_path / "states")
     monkeypatch.setattr(problem_random, "RENDERED_DIR", tmp_path / "rendered")
     monkeypatch.setattr(problem_random, "ATCODER_STATE_DIR", tmp_path / "at-states")

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import importlib
 import os
 from pathlib import Path, PurePath, PureWindowsPath
 import re
@@ -13,6 +14,75 @@ import sys
 from xml.etree import ElementTree as ET
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+MIN_PYTHON = (3, 11)
+RUNTIME_MODULES = ("ssl", "sqlite3", "venv", "ensurepip")
+DEPENDENCY_MODULES = (
+    "nonebot", "nonebot.adapters.onebot.v11", "uvicorn", "httpx", "bs4",
+    "PIL.Image", "matplotlib", "dotenv", "playwright.async_api", "cloudscraper",
+)
+
+
+def runtime_errors(venv: Path | None = None) -> list[str]:
+    """Standard-library-only preflight, safe before dependencies or service stop."""
+    errors = []
+    if not MIN_PYTHON <= sys.version_info[:2] < (4, 0):
+        return ["Python 3.11+ is required; Python 3.12 is recommended. Select it with --python / -PythonPath."]
+    print(f"Python {sys.version.split()[0]}: {sys.executable}", flush=True)
+    for module in RUNTIME_MODULES:
+        try:
+            importlib.import_module(module)
+        except Exception as exc:
+            errors.append(f"Python module {module} is unavailable ({type(exc).__name__}). Install this interpreter's venv/SSL/SQLite support (e.g. python3.12-venv).")
+    if venv is None or not venv.exists():
+        return errors
+    remedy = "Rerun with --rebuild-venv (Linux) or -RebuildVenv (Windows); .env and data are retained."
+    if venv.is_symlink() or venv.resolve() != venv.absolute():
+        errors.append("Refusing a redirected .venv directory; use a real project-local directory.")
+        return errors
+    if not venv.is_dir():
+        errors.append("Existing .venv is not a directory. " + remedy)
+        return errors
+    if not any(venv.iterdir()):
+        return errors
+    executable = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not (venv / "pyvenv.cfg").is_file() or not executable.is_file():
+        errors.append("Existing .venv is broken or belongs to another platform. " + remedy)
+        return errors
+    try:
+        probe = subprocess.run([str(executable), "-c",
+            'import json,sys; print(json.dumps({"version":list(sys.version_info[:2]),"base":sys.base_prefix}))'],
+            capture_output=True, text=True, check=True, timeout=15)
+        info = json.loads(probe.stdout)
+        version = tuple(info["version"])
+        if not MIN_PYTHON <= version < (4, 0):
+            errors.append("Existing .venv uses unsupported Python " + ".".join(map(str, version)) + ". " + remedy)
+        elif version != sys.version_info[:2] or Path(info["base"]).resolve() != Path(sys.base_prefix).resolve():
+            errors.append("Existing .venv uses a different base interpreter from the selected Python. " + remedy)
+        else:
+            print("Existing .venv matches the selected interpreter.", flush=True)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        errors.append("Existing .venv cannot start or report its Python version. " + remedy)
+    return errors
+
+
+def dependency_errors() -> list[str]:
+    """Verify installed requirements and native imports without starting the bot."""
+    errors = []
+    print("Checking installed package requirements (pip check)...", flush=True)
+    try:
+        result = subprocess.run([sys.executable, "-m", "pip", "check"], timeout=120)
+        if result.returncode:
+            errors.append("Installed dependencies conflict or are missing; review pip check output above and reinstall project dependencies.")
+    except (OSError, subprocess.SubprocessError) as exc:
+        errors.append(f"Cannot run pip check ({type(exc).__name__}); repair/rebuild .venv.")
+    for module in DEPENDENCY_MODULES:
+        print(f"Checking import: {module}", flush=True)
+        try:
+            importlib.import_module(module)
+        except Exception as exc:
+            errors.append(f"Cannot import {module} ({type(exc).__name__}); reinstall dependencies or rebuild .venv.")
+    return errors
 
 
 def settings(root: Path) -> dict[str, str]:
@@ -110,7 +180,7 @@ def systemd_unit(root: PurePath, user: str) -> str:
         "# Managed by AlgoQuest deploy.sh", "[Unit]", "Description=AlgoQuest QQ Bot",
         "Wants=network-online.target", "After=network-online.target", "", "[Service]",
         "Type=simple", f"User={user}", f"WorkingDirectory={unit_directory(str(root))}",
-        f"ExecStart={unit_quote(str(root / '.venv/bin/python'))} -u {unit_quote(str(root / 'main.py'), command=True)}",
+        f"ExecStart={unit_quote(str(root / '.venv/bin/python'))} -u {unit_quote(str(root / 'scripts/run_bot.py'), command=True)}",
         'Environment="PYTHONUNBUFFERED=1"',
         'Environment="PYTHONIOENCODING=utf-8"',
         f"Environment={unit_quote('PLAYWRIGHT_BROWSERS_PATH=' + str(root / '.playwright-browsers'))}",
@@ -127,7 +197,7 @@ def winsw_xml(root: PureWindowsPath, service: str) -> str:
         ("id", service), ("name", f"AlgoQuest ({service})"),
         ("description", f"Managed by AlgoQuest deploy.ps1; project={root}"),
         ("executable", str(root / ".venv/Scripts/python.exe")),
-        ("arguments", subprocess.list2cmdline(["-u", str(root / "main.py")])),
+        ("arguments", subprocess.list2cmdline(["-u", str(root / "scripts/run_bot.py")])),
         ("workingdirectory", str(root)), ("startmode", "Automatic"),
         ("stoptimeout", "30 sec"), ("logpath", str(root / "logs")),
     ):
@@ -160,11 +230,11 @@ def snowluma_unit(directory: PurePath, user: str, user_home: str) -> str:
     ])
 
 
-async def browser_check() -> None:
+async def browser_check(*, prepare_resources: bool = True) -> None:
     from playwright.async_api import async_playwright
-    from dotenv import load_dotenv
-
-    load_dotenv(PROJECT_ROOT / ".env")
+    if prepare_resources:
+        from dotenv import load_dotenv
+        load_dotenv(PROJECT_ROOT / ".env")
 
     print("Launching headless Chromium...", flush=True)
     async with async_playwright() as playwright:
@@ -175,6 +245,9 @@ async def browser_check() -> None:
             assert await page.locator("p").inner_text() == "AlgoQuest browser check"
         finally:
             await browser.close()
+    if not prepare_resources:
+        print("Headless Chromium startup check passed (offline).", flush=True)
+        return
     # Fetch once before service startup; later rendering can reuse the local SVG bundle.
     sys.path.insert(0, str(PROJECT_ROOT))
     from bot.services.html_render import _mathjax_bundle
@@ -184,10 +257,30 @@ async def browser_check() -> None:
     print("Chromium and formula rendering resources are ready.", flush=True)
 
 
+
+def startup_errors(root: Path) -> list[str]:
+    """Run before every managed bot start; no downloads, AI or QQ messages."""
+    errors = runtime_errors(root / ".venv")
+    if errors:
+        return errors
+    errors = dependency_errors()
+    if errors:
+        return errors
+    errors = validate_config(root, create=False)
+    if errors:
+        return errors
+    try:
+        asyncio.run(browser_check(prepare_resources=False))
+    except Exception as exc:
+        errors.append(f"Chromium startup check failed ({type(exc).__name__}): {exc}\nRerun deployment to install Chromium and its OS libraries.")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["config", "systemd", "snowluma-unit", "winsw", "browser-check", "data-path", "reset-data", "reset-venv"])
+    parser.add_argument("action", choices=["runtime-check", "dependency-check", "config", "systemd", "snowluma-unit", "winsw", "browser-check", "data-path", "reset-data", "reset-venv"])
     parser.add_argument("--root", type=Path, default=PROJECT_ROOT)
+    parser.add_argument("--venv", type=Path, help="Also validate an existing virtual environment, without changing it")
     parser.add_argument("--user", default="")
     parser.add_argument("--service", default="algoquest")
     parser.add_argument("--home", default=str(Path.home()))
@@ -195,6 +288,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    if args.action in {"runtime-check", "dependency-check"}:
+        errors = runtime_errors(args.venv) if args.action == "runtime-check" else dependency_errors()
+        for error in errors:
+            print(f"DEPENDENCY: {error}", file=sys.stderr, flush=True)
+        if not errors:
+            print(f"{args.action}: passed.", flush=True)
+        return 2 if errors else 0
     if args.action == "config":
         errors = validate_config(root, create=not args.check_only)
         for error in errors:

@@ -2,6 +2,8 @@ import hashlib
 import io
 import json
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 import shutil
 import subprocess
 import sys
@@ -184,3 +186,117 @@ def test_linux_plan_is_read_only_and_accepts_clean_redeployment_options(tmp_path
     assert result.returncode == 0, result.stderr
     assert "reset_data=true" in result.stdout
     assert list(tmp_path.iterdir()) == [script]
+
+
+
+def test_runtime_preflight_rejects_old_python_before_loading_dependencies(monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(deploy.sys, "version_info", (3, 10, 12))
+        importer = Mock(side_effect=AssertionError("old Python must fail before imports"))
+        patch.setattr(deploy.importlib, "import_module", importer)
+        errors = deploy.runtime_errors()
+        assert len(errors) == 1 and "3.11+" in errors[0]
+        importer.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["matching", "old", "other-base", "broken", "timeout", "file"])
+def test_existing_venv_is_checked_without_mutating_it(tmp_path, monkeypatch, state):
+    venv = tmp_path / ".venv"
+    if state == "file":
+        venv.write_text("keep")
+    else:
+        (venv / ("Scripts" if sys.platform == "win32" else "bin")).mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text("original environment config")
+        if state != "broken":
+            (venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")).write_text("interpreter")
+    info = {"version": list(sys.version_info[:2]), "base": sys.base_prefix}
+    if state == "old":
+        info["version"] = [3, 10]
+    if state == "other-base":
+        info["base"] = str(tmp_path / "other-python")
+    probe = Mock(return_value=SimpleNamespace(stdout=json.dumps(info)))
+    if state == "timeout":
+        probe.side_effect = subprocess.TimeoutExpired("python", 15)
+    monkeypatch.setattr(deploy.subprocess, "run", probe)
+    before = {str(p.relative_to(tmp_path)): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    errors = deploy.runtime_errors(venv)
+    assert bool(errors) == (state != "matching")
+    if errors:
+        assert "rebuild-venv" in " ".join(errors)
+    assert before == {str(p.relative_to(tmp_path)): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+
+def test_runtime_preflight_reports_missing_standard_library_support(monkeypatch):
+    original = deploy.importlib.import_module
+    def load(name):
+        if name == "ensurepip":
+            raise ModuleNotFoundError(name)
+        return original(name)
+    monkeypatch.setattr(deploy.importlib, "import_module", load)
+    errors = deploy.runtime_errors()
+    assert len(errors) == 1 and "ensurepip" in errors[0] and "venv" in errors[0]
+
+
+def test_dependency_preflight_reports_conflicts_and_broken_native_imports(monkeypatch, capsys):
+    monkeypatch.setattr(deploy.subprocess, "run", Mock(return_value=SimpleNamespace(returncode=1)))
+    imported = []
+    def load(name):
+        imported.append(name)
+        if name == "PIL.Image":
+            raise ImportError("native library unavailable")
+    monkeypatch.setattr(deploy.importlib, "import_module", load)
+    errors = deploy.dependency_errors()
+    assert len(errors) == 2
+    assert any("conflict" in error for error in errors)
+    assert any("PIL.Image" in error for error in errors)
+    assert "main" not in imported and "bot.plugins.contest" not in imported
+    assert "playwright.async_api" in imported
+    assert "Checking import" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("stage", ["runtime", "dependencies", "config", "browser", "ok"])
+def test_managed_startup_stops_at_failed_check_without_running_bot(tmp_path, monkeypatch, stage):
+    runtime = Mock(return_value=["old Python"] if stage == "runtime" else [])
+    dependencies = Mock(return_value=["missing package"] if stage == "dependencies" else [])
+    config = Mock(return_value=["missing .env"] if stage == "config" else [])
+    browser = AsyncMock(side_effect=RuntimeError("lib-example.so missing") if stage == "browser" else None)
+    monkeypatch.setattr(deploy, "runtime_errors", runtime)
+    monkeypatch.setattr(deploy, "dependency_errors", dependencies)
+    monkeypatch.setattr(deploy, "validate_config", config)
+    monkeypatch.setattr(deploy, "browser_check", browser)
+    errors = deploy.startup_errors(tmp_path)
+    assert bool(errors) == (stage != "ok")
+    assert dependencies.call_count == (stage != "runtime")
+    assert config.call_count == (stage not in {"runtime", "dependencies"})
+    if stage in {"browser", "ok"}:
+        browser.assert_awaited_once_with(prepare_resources=False)
+    else:
+        browser.assert_not_awaited()
+    if stage == "browser":
+        assert "lib-example.so" in errors[0]
+
+
+def test_both_service_templates_use_guarded_entrypoint(tmp_path):
+    assert "scripts/run_bot.py" in deploy.systemd_unit(tmp_path, "root")
+    root = PureWindowsPath(r"C:\Algo Quest")
+    node = ET.fromstring(deploy.winsw_xml(root, "algoquest"))
+    assert str(root / "scripts/run_bot.py") in node.findtext("arguments")
+
+
+@pytest.mark.parametrize("success", [False, True])
+def test_guarded_entrypoint_runs_main_in_same_process_only_after_checks(tmp_path, monkeypatch, capsys, success):
+    from scripts import run_bot
+    monkeypatch.setattr(run_bot, "PROJECT_ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_bot.sys, "argv", ["test-wrapper"])
+    check = Mock(return_value=[] if success else ["package missing"])
+    runner = Mock()
+    monkeypatch.setattr(run_bot, "startup_errors", check)
+    monkeypatch.setattr(run_bot.runpy, "run_path", runner)
+    assert run_bot.main() == (0 if success else 2)
+    check.assert_called_once_with(tmp_path)
+    if success:
+        runner.assert_called_once_with(str(tmp_path / "main.py"), run_name="__main__")
+    else:
+        runner.assert_not_called()
+        assert "package missing" in capsys.readouterr().err

@@ -17,7 +17,7 @@ from bot.services.tutorials import (
 )
 
 SOLUTION_DIR = runtime_data_dir() / "solutions"
-SOLUTION_RENDER_VERSION = 2
+SOLUTION_RENDER_VERSION = 3
 _locks: dict[str, asyncio.Lock] = {}
 
 
@@ -75,7 +75,7 @@ async def render_solution_image(problem: Any) -> Path:
                 text = await generate_solution_brief(
                     {"source": problem.source, "contest_id": problem.contest_id,
                      "index": problem.index, "name": problem.original_name,
-                     "rating": problem.rating, "tags": problem.tags},
+                     "tags": problem.tags},
                     problem.statement_text, difficulty_key=problem.difficulty,
                 )
         solution_links = image_links(text, reference.url)
@@ -106,7 +106,7 @@ async def render_solution_image(problem: Any) -> Path:
         title = f"{'CF' if problem.source == 'cf' else 'AT'} {problem.key} · {problem.original_name}"
         html = build_html(
             title=title, subtitle="题解", blocks=blocks,
-            meta_items=[("难度", problem.difficulty), ("rating", str(problem.rating))],
+            meta_items=[("难度", problem.difficulty)],
             footer_text="AlgoQuest · 题解与参考配图",
         )
         digest = hashlib.sha256((str(SOLUTION_RENDER_VERSION) + html).encode()).hexdigest()[:24]

@@ -28,8 +28,10 @@ DEEPSEEK_MAX_TOKENS = "DEEPSEEK_MAX_TOKENS"
 
 DEFAULT_TIMEOUT_SECONDS = 1800.0
 DEFAULT_MAX_TOKENS = 24000
-DEFAULT_FLASH_MODEL = "deepseek-flash"
+DEFAULT_MODEL = "deepseek-flash"
+MAX_OUTPUT_TOKENS = 393216
 _DEEPSEEK_API_LOCKS: dict[int, asyncio.Lock] = {}
+_CONTEST_JUDGE_LIMITS: dict[int, asyncio.Semaphore] = {}
 
 
 def _config(key: str, default: str = "") -> str:
@@ -52,9 +54,9 @@ def deepseek_max_tokens(default: int = DEFAULT_MAX_TOKENS) -> int:
 
 def deepseek_judge_max_tokens() -> int:
     try:
-        return min(131072, max(4096, int(_config("DEEPSEEK_JUDGE_MAX_TOKENS", "65536"))))
+        return min(MAX_OUTPUT_TOKENS, max(4096, int(_config("DEEPSEEK_JUDGE_MAX_TOKENS", "131072"))))
     except ValueError:
-        return 65536
+        return 131072
 
 
 def deepseek_base_url() -> str:
@@ -81,8 +83,15 @@ def deepseek_api_lock() -> asyncio.Lock:
     return lock
 
 
-def deepseek_model_for(kind: str, difficulty_key: str | None = None, default: str = DEFAULT_FLASH_MODEL) -> str:
-    return DEFAULT_FLASH_MODEL
+def contest_judge_limit() -> asyncio.Semaphore:
+    loop_id=id(asyncio.get_running_loop())
+    if loop_id not in _CONTEST_JUDGE_LIMITS:
+        _CONTEST_JUDGE_LIMITS[loop_id]=asyncio.Semaphore(3)
+    return _CONTEST_JUDGE_LIMITS[loop_id]
+
+
+def deepseek_model_for(kind: str, difficulty_key: str | None = None, default: str = DEFAULT_MODEL) -> str:
+    return _config("DEEPSEEK_MODEL", "").strip() or default
 
 
 def is_translation_enabled() -> bool:
@@ -103,8 +112,9 @@ def is_obfuscation_enabled() -> bool:
 
 
 def is_configured() -> bool:
-    """Returns True when an API key is present (regardless of enabled flag)."""
-    return bool(_config(DEEPSEEK_API_KEY))
+    """Return whether the common AI route has a configured provider."""
+    from bot.services.ai_router import ai_available
+    return ai_available()
 
 
 class DeepSeekClient:
@@ -115,10 +125,12 @@ class DeepSeekClient:
         self._base_url = deepseek_base_url()
         self._model = deepseek_model_for("translation", difficulty_key)
         self._enabled = is_translation_enabled()
+        self.model_used = self._model
 
     @property
     def enabled(self) -> bool:
-        return self._enabled and bool(self._api_key)
+        from bot.services.ai_router import ai_available
+        return self._enabled and ai_available()
 
     async def translate_statement(self, blocks: list[dict[str, str]]) -> list[dict[str, str]]:
         """Translate problem statement blocks into Simplified Chinese.
@@ -158,6 +170,15 @@ class DeepSeekClient:
             return ""
 
     async def _chat(self, prompt: str) -> str:
+        from bot.services.ai_router import model_used, route_completion
+        content = await route_completion(kind="translation", system=_SYSTEM_PROMPT, prompt=prompt,
+            fallback=lambda: self._deepseek_chat(prompt))
+        self.model_used = model_used(self._model)
+        return content
+
+    async def _deepseek_chat(self, prompt: str) -> str:
+        if not self._api_key:
+            raise RuntimeError("没有可用的 AI 服务：GPT 不可用且未配置 DEEPSEEK_API_KEY。")
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
@@ -184,6 +205,18 @@ class DeepSeekClient:
 
 
 async def generate_solution_brief(
+    problem_info: dict[str, Any], problem_statement: str, tutorial_text: str = "",
+    tutorial_url: str = "", difficulty_key: str = "",
+) -> str:
+    from bot.services.ai_router import route_completion
+    prompt=_build_solution_brief_prompt(problem_info,problem_statement,
+        tutorial_text=tutorial_text,tutorial_url=tutorial_url)
+    return await route_completion(kind="solution",system=_SOLUTION_BRIEF_SYSTEM_PROMPT,prompt=prompt,
+        fallback=lambda: _deepseek_solution_brief(problem_info,problem_statement,
+            tutorial_text=tutorial_text,tutorial_url=tutorial_url,difficulty_key=difficulty_key))
+
+
+async def _deepseek_solution_brief(
     problem_info: dict[str, Any],
     problem_statement: str,
     tutorial_text: str = "",
@@ -260,6 +293,9 @@ _SOLUTION_BRIEF_SYSTEM_PROMPT = (
     "你是算法竞赛题解助手。当前题目已经结束，因此可以公开简要题解。"
     "必须使用简体中文回答。只输出简洁题解，不输出代码。"
     "内容包含核心观察、算法步骤和复杂度；如果题面信息不足，明确说明不确定。"
+    "像在群里讨论题目一样写，先说关键观察，再解释怎么做、为什么对。"
+    "用短句把因果说清楚，不写‘综上所述’‘显而易见’或‘通过上述分析’等套话，不省略关键理由。"
+
 )
 
 
@@ -285,10 +321,9 @@ def _build_obfuscation_prompt(raw_text: str) -> str:
 
 def _build_brief_prompt(problem_info: dict[str, Any]) -> str:
     tags = ", ".join(problem_info.get("tags", []) or [])
-    rating = problem_info.get("rating", "")
     return (
         f"In one or two short Simplified Chinese (zh-CN, 简体中文) sentences, "
-        f"briefly describe what kind of algorithm problem this is. Rating: {rating}. Tags: {tags}. "
+        f"briefly describe what kind of algorithm problem this is. Tags: {tags}. "
         f"Do NOT include the problem name or any identifying details. "
         f"Just say something like '这是一道关于动态规划的算法题，需要优化状态转移。'"
     )
@@ -321,7 +356,6 @@ def _build_solution_brief_prompt(
         "可在对应段落保留原始 Markdown 图片引用，不要编造或修改图片地址。\n\n"
         f"来源：{problem_info.get('source', 'cf')}；题号：{problem_id}\n"
         f"名称：{problem_info.get('name', '')}\n"
-        f"rating：{problem_info.get('rating', '')}\n"
         f"tags：{', '.join(problem_info.get('tags', []) or [])}\n\n"
         f"题面：\n{problem_statement[:20000]}"
         f"{tutorial_block}"

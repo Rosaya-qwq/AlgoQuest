@@ -61,7 +61,7 @@ async def handle_self_config(bot: Bot, event: Event) -> None:
             reply = update_config_reply(event, arguments)
     except (OSError, ValueError) as exc:
         logger.warning(f"Cannot update self-message configuration ({type(exc).__name__})")
-        reply = "当前会话配置暂时无法读写，请检查服务器配置文件和目录权限。"
+        reply = "这里的配置暂时读写不了，检查一下服务器的文件权限。"
     try:
         if group_id is not None:
             await bot.call_api("send_group_msg", group_id=int(group_id), message=reply)

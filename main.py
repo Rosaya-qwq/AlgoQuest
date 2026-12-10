@@ -21,6 +21,11 @@ async def ensure_problem_buffers() -> None:
     from bot.services.submission import remove_invalid_rank_users, repair_rank_stats
 
     try:
+        from bot.services.practice_migration import upgrade_practice_data
+
+        migration = upgrade_practice_data()
+        if migration["stats_changed"] or migration["removed_images"]:
+            logger.info(f"Updated practice data and invalidated old score images: {migration}")
         removed_user_ids = remove_invalid_rank_users()
         if removed_user_ids:
             logger.info(f"Removed invalid rank user ids on startup: {removed_user_ids}")
@@ -29,6 +34,20 @@ async def ensure_problem_buffers() -> None:
         await ensure_all_difficulties_on_startup()
     except Exception:
         logger.exception("Unexpected failure while ensuring problem buffers")
+
+
+@driver.on_startup
+async def start_submission_refs() -> None:
+    from bot.services.submission_refs import start_submission_ref_maintenance
+
+    start_submission_ref_maintenance()
+
+
+@driver.on_shutdown
+async def stop_submission_refs() -> None:
+    from bot.services.submission_refs import stop_submission_ref_maintenance
+
+    await stop_submission_ref_maintenance()
 
 
 @driver.on_bot_connect

@@ -44,8 +44,8 @@ async def handle_add(event: Event, args: Message = CommandArg()) -> None:
 
     changed = add_to_blacklist(uid)
     if changed:
-        await add_cmd.finish(f"已加入黑名单：{uid}")
-    await add_cmd.finish(f"{uid} 已在黑名单中。")
+        await add_cmd.finish(f"{uid} 拉黑了。")
+    await add_cmd.finish(f"{uid} 已经拉黑过了。")
 
 
 @remove_cmd.handle()
@@ -59,8 +59,8 @@ async def handle_remove(event: Event, args: Message = CommandArg()) -> None:
 
     changed = remove_from_blacklist(uid)
     if changed:
-        await remove_cmd.finish(f"已移出黑名单：{uid}")
-    await remove_cmd.finish(f"{uid} 不在黑名单中。")
+        await remove_cmd.finish(f"{uid} 解除拉黑了。")
+    await remove_cmd.finish(f"{uid} 没有被拉黑。")
 
 
 @del_cmd.handle()
@@ -74,5 +74,5 @@ async def handle_del(event: Event, args: Message = CommandArg()) -> None:
 
     changed = remove_rank_user(uid)
     if changed:
-        await del_cmd.finish(f"已删除榜单用户数据：{uid}")
-    await del_cmd.finish(f"{uid} 不在榜单数据中。")
+        await del_cmd.finish(f"{uid} 的榜单记录删掉了。")
+    await del_cmd.finish(f"{uid} 没有榜单记录。")

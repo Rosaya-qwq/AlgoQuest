@@ -115,7 +115,7 @@ def test_star_fetches_quote_and_rejects_ambiguous_problem_ids(plugins, monkeypat
     ]}))
     quoted = event(message=Message([MessageSegment.reply(123), MessageSegment.text("/star")]))
     invoke(plugin.handle_star, bot, quoted, Message())
-    assert "多个题号" in output[-1]
+    assert "几个题号" in output[-1]
     assert list_stars("100") == []
     bot.call_api.assert_awaited_once_with("get_msg", message_id="123")
 

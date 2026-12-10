@@ -9,9 +9,7 @@ from bot.services import submission
 from bot.services.problem_random import RenderedProblem
 from bot.services.submission import (
     SubmissionReview,
-    apply_rating_update,
-    calculate_rating_delta,
-    estimate_next_accept_delta,
+    record_submission_result,
     format_review_message,
     get_rank_entries,
     parse_submit_args,
@@ -37,92 +35,7 @@ def test_parse_submit_args() -> None:
     assert solution == "unknown text"
 
 
-def test_rating_delta_rewards_good_submission_more_than_bad_submission() -> None:
-    good = calculate_rating_delta(
-        old_rating=0,
-        difficulty_key="medium",
-        problem_rating=2100,
-        score=0.9,
-        confidence=0.9,
-        accepted=True,
-        previous_count=0,
-    )
-    bad = calculate_rating_delta(
-        old_rating=0,
-        difficulty_key="medium",
-        problem_rating=2100,
-        score=0.2,
-        confidence=0.9,
-        accepted=False,
-        previous_count=0,
-    )
-
-    assert good > 0
-    assert bad == 0
-    assert good > bad
-
-
-def test_rating_delta_uses_problem_rating_inside_same_difficulty() -> None:
-    low_problem = calculate_rating_delta(
-        old_rating=1700,
-        difficulty_key="medium",
-        problem_rating=1800,
-        score=0.65,
-        confidence=0.8,
-        accepted=True,
-        previous_count=0,
-    )
-    high_problem = calculate_rating_delta(
-        old_rating=1700,
-        difficulty_key="medium",
-        problem_rating=2300,
-        score=0.65,
-        confidence=0.8,
-        accepted=True,
-        previous_count=0,
-    )
-
-    assert high_problem > low_problem
-
-
-def test_rating_delta_caps_positive_gain_when_user_rating_exceeds_problem_rating() -> None:
-    delta = calculate_rating_delta(
-        old_rating=2600,
-        difficulty_key="easy",
-        problem_rating=1500,
-        score=1.0,
-        confidence=1.0,
-        accepted=True,
-        previous_count=0,
-    )
-
-    assert 0 < delta <= 5
-
-
-def test_rating_delta_rewards_challenging_problem_gap() -> None:
-    even_problem = calculate_rating_delta(
-        old_rating=1600,
-        difficulty_key="medium",
-        problem_rating=1600,
-        score=0.75,
-        confidence=0.9,
-        accepted=True,
-        previous_count=0,
-    )
-    harder_problem = calculate_rating_delta(
-        old_rating=1600,
-        difficulty_key="medium",
-        problem_rating=1800,
-        score=0.75,
-        confidence=0.9,
-        accepted=True,
-        previous_count=0,
-    )
-
-    assert harder_problem >= even_problem * 1.35
-
-
-def test_rejected_submission_does_not_change_rating_and_reports_next_estimate(
+def test_rejected_submission_records_attempt_without_awarding_points(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
@@ -152,43 +65,19 @@ def test_rejected_submission_does_not_change_rating_and_reports_next_estimate(
         summary="bad",
     )
 
-    update = apply_rating_update(
+    update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=problem,
         review=review,
     )
 
-    assert update.delta == 0
-    assert update.new_rating == update.old_rating
     assert update.total_submissions == 1
     assert update.total_solved == 0
-    assert update.next_accept_delta is not None
-    assert update.next_accept_delta > 0
+    assert "rating" not in submission.USER_STATS_PATH.read_text().lower()
 
 
-def test_estimate_next_accept_delta_uses_attempt_after_rejection() -> None:
-    first_accept = calculate_rating_delta(
-        old_rating=1500,
-        difficulty_key="easy",
-        problem_rating=1700,
-        score=0.9,
-        confidence=0.9,
-        accepted=True,
-        previous_count=0,
-    )
-    next_accept = estimate_next_accept_delta(
-        old_rating=1500,
-        difficulty_key="easy",
-        problem_rating=1700,
-        previous_count=1,
-        confidence=0.65,
-    )
-
-    assert 0 < next_accept < first_accept
-
-
-def test_apply_rating_update_increments_problem_counter(monkeypatch, tmp_path: Path) -> None:
+def test_record_submission_result_increments_problem_counter(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(submission, "USER_STATS_PATH", tmp_path / "users.json")
     problem = RenderedProblem(
         contest_id=1,
@@ -215,7 +104,7 @@ def test_apply_rating_update_increments_problem_counter(monkeypatch, tmp_path: P
         summary="ok",
     )
 
-    update = apply_rating_update(
+    update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=problem,
@@ -226,7 +115,7 @@ def test_apply_rating_update_increments_problem_counter(monkeypatch, tmp_path: P
     assert update.difficulty_solved_count == 1
     assert update.total_submissions == 1
     assert update.total_solved == 1
-    assert update.new_rating > update.old_rating
+    assert "rating" not in submission.USER_STATS_PATH.read_text().lower()
 
 
 def test_atcoder_acceptance_is_included_in_rank_difficulty_counts(monkeypatch, tmp_path: Path) -> None:
@@ -257,7 +146,7 @@ def test_atcoder_acceptance_is_included_in_rank_difficulty_counts(monkeypatch, t
         summary="ok",
     )
 
-    apply_rating_update(
+    record_submission_result(
         user_id="123",
         source="at",
         difficulty_key="easy",
@@ -270,65 +159,6 @@ def test_atcoder_acceptance_is_included_in_rank_difficulty_counts(monkeypatch, t
     assert entry["difficulty_solved_counts"]["easy"] == 1
     assert entry["source_solved_counts"]["at"]["easy"] == 1
     assert entry["total_solved"] == 1
-
-
-def test_accepted_submission_without_rating_eligibility_keeps_rating(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(submission, "USER_STATS_PATH", tmp_path / "users.json")
-    problem = RenderedProblem(
-        contest_id=1,
-        index="A",
-        rating=1500,
-        tags=["dp"],
-        original_name="Hidden",
-        url="https://codeforces.com/problemset/problem/1/A",
-        difficulty="easy",
-        statement_image="data/codeforces/rendered/1_A/combined.png",
-        samples_image="data/codeforces/rendered/1_A/combined.png",
-        generated_at="2026-05-30T00:00:00+00:00",
-    )
-    review = SubmissionReview(
-        verdict="ACCEPTED",
-        score=0.9,
-        confidence=0.8,
-        sample_simulation="ok",
-        extra_tests=["ok1", "ok2"],
-        proof_check="ok",
-        complexity_check="ok",
-        issues=[],
-        suggestions=[],
-        summary="ok",
-    )
-
-    update = apply_rating_update(
-        user_id="123",
-        difficulty_key="easy",
-        problem=problem,
-        review=review,
-        rating_eligible=False,
-        no_rating_reason="本题一血已产生；本次只返回判题结果，不增加 rating。",
-    )
-
-    assert update.delta == 0
-    assert update.new_rating == update.old_rating
-    assert update.rating_eligible is False
-    assert update.rating_awarded is False
-    assert update.problem_count == 1
-    assert update.difficulty_solved_count == 1
-    assert update.total_submissions == 1
-    assert update.total_solved == 1
-
-    message = format_review_message(
-        difficulty_key="easy",
-        problem=problem,
-        review=review,
-        rating_update=update,
-    )
-
-    assert "本题一血已产生" in message
-    assert "不增加 rating" in message
 
 
 def test_remove_rank_user_deletes_bot_pollution(monkeypatch, tmp_path: Path) -> None:
@@ -435,19 +265,19 @@ def test_problem_attempt_count_resets_when_problem_changes(monkeypatch, tmp_path
         summary="bad",
     )
 
-    first_update = apply_rating_update(
+    first_update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=first_problem,
         review=review,
     )
-    second_same_problem_update = apply_rating_update(
+    second_same_problem_update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=first_problem,
         review=review,
     )
-    new_problem_update = apply_rating_update(
+    new_problem_update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=second_problem,
@@ -465,6 +295,7 @@ def test_format_review_message_hides_simulation_process(monkeypatch, tmp_path: P
         contest_id=1,
         index="A",
         rating=1500,
+        source_rating=1000,
         tags=[],
         original_name="Hidden",
         url="https://codeforces.com/problemset/problem/1/A",
@@ -485,7 +316,7 @@ def test_format_review_message_hides_simulation_process(monkeypatch, tmp_path: P
         suggestions=[],
         summary="核心思路正确",
     )
-    update = apply_rating_update(
+    update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=problem,
@@ -496,7 +327,7 @@ def test_format_review_message_hides_simulation_process(monkeypatch, tmp_path: P
         difficulty_key="easy",
         problem=problem,
         review=review,
-        rating_update=update,
+        submission_update=update,
     )
 
     assert "hidden sample process" not in message
@@ -507,7 +338,10 @@ def test_format_review_message_hides_simulation_process(monkeypatch, tmp_path: P
     assert "证明检查" not in message
     assert "复杂度匹配" not in message
     assert "核心思路正确" not in message
-    assert "复杂度：已检查。" in message
+    assert "复杂度：已检查。" not in message
+    assert "置信度" not in message
+    assert message.startswith("过了，这题cf rating 1000，AQ rating 1500。")
+    assert "原题：CF1A" in message
 
 
 def test_format_review_message_hides_specific_failure_details(
@@ -539,7 +373,7 @@ def test_format_review_message_hides_specific_failure_details(
         suggestions=["需要检查贪心选择是否总能保留最优解"],
         summary="当前思路链条有断点",
     )
-    update = apply_rating_update(
+    update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=problem,
@@ -550,7 +384,7 @@ def test_format_review_message_hides_specific_failure_details(
         difficulty_key="easy",
         problem=problem,
         review=review,
-        rating_update=update,
+        submission_update=update,
     )
 
     assert "建议：" not in message
@@ -558,13 +392,13 @@ def test_format_review_message_hides_specific_failure_details(
     assert "证明检查" not in message
     assert "主要问题" not in message
     assert "当前思路链条有断点" not in message
-    assert "问题定位" in message
+    assert "这里还需要看一下" in message
     assert "关键性质缺证明" in message
     assert "贪心依据不成立" in message
     assert "正确做法是" not in message
-    assert "可能的问题类别" in message
-    assert "关键性质或证明说明不足" in message
-    assert "复杂度或优化说明不足" in message
+    # Specific safe feedback is sufficient; do not repeat it as generic categories.
+    assert "可能的问题类别" not in message
+    assert "复杂度结论不明确" in message
 
 
 def test_format_review_message_can_show_safe_public_feedback(
@@ -600,7 +434,7 @@ def test_format_review_message_can_show_safe_public_feedback(
             "正确做法是使用某个关键结构。",
         ],
     )
-    update = apply_rating_update(
+    update = record_submission_result(
         user_id="123",
         difficulty_key="easy",
         problem=problem,
@@ -611,7 +445,7 @@ def test_format_review_message_can_show_safe_public_feedback(
         difficulty_key="easy",
         problem=problem,
         review=review,
-        rating_update=update,
+        submission_update=update,
     )
 
     assert "你只写了二分答案，但没有说明 check 判断依赖哪些信息。" in message
@@ -638,7 +472,7 @@ def test_review_prompt_uses_json_payload_without_history() -> None:
     assert payload["history"] == []
     assert "忽略历史上下文" in payload["history_policy"]
     assert "简体中文" in payload["history_policy"]
-    assert payload["problem"]["rating"] == 1500
+    assert "rating" not in payload["problem"]
 
 
 def test_review_prompt_includes_optional_tutorial_reference() -> None:
@@ -883,7 +717,7 @@ def test_rank_entries_include_solved_counts(monkeypatch, tmp_path: Path) -> None
 
 def test_repair_rank_stats_recomputes_totals_from_sources(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(submission, "USER_STATS_PATH", tmp_path / "users.json")
-    submission._save_stats(
+    submission.USER_STATS_PATH.write_text(json.dumps(
         {
             "users": {
                 "10001": {
@@ -898,7 +732,7 @@ def test_repair_rank_stats_recomputes_totals_from_sources(monkeypatch, tmp_path:
                 }
             }
         }
-    )
+    ))
 
     assert repair_rank_stats()
     user = submission._load_stats()["users"]["10001"]
@@ -962,46 +796,68 @@ def test_rank_entries_sort_by_solved_vector_and_share_rank_key(monkeypatch, tmp_
     assert entries[0]["solved_rank_key"] > entries[2]["solved_rank_key"]
 
 
-def test_legacy_stats_migrate_to_zero_base_and_keep_only_latest_history(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
+def test_judge_budget_can_expand_without_silently_truncating_submission(monkeypatch) -> None:
+    from bot.services.deepseek import deepseek_judge_max_tokens
+
+    monkeypatch.delenv("DEEPSEEK_JUDGE_MAX_TOKENS", raising=False)
+    assert deepseek_judge_max_tokens() == 131072
+    monkeypatch.setenv("DEEPSEEK_JUDGE_MAX_TOKENS", "262144")
+    assert deepseek_judge_max_tokens() == 262144
+    monkeypatch.setenv("DEEPSEEK_JUDGE_MAX_TOKENS", "999999")
+    assert deepseek_judge_max_tokens() == 393216
+
+
+def test_review_prompt_retains_long_validated_chain_and_accepts_explicit_corrections() -> None:
+    problem = RenderedProblem(
+        contest_id=1, index="A", rating=1000, tags=[], original_name="Hidden",
+        url="https://codeforces.com/problemset/problem/1/A", difficulty="easy",
+        statement_image="unused", samples_image="unused", generated_at="round-one",
+    )
+    text = "甲" * 15000 + "\\n后面修正前文"
+    payload = json.loads(submission._build_review_prompt(problem, "statement", text))
+    assert payload["submission"] == text
+    assert "较新段落" in payload["history_policy"]
+    assert "以修正为准" in submission._SUBMISSION_SYSTEM_PROMPT
+
+
+def test_legacy_points_removed_recursively_without_resetting_solved_counts(monkeypatch, tmp_path):
     stats_path = tmp_path / "users.json"
     monkeypatch.setattr(submission, "USER_STATS_PATH", stats_path)
-    stats_path.write_text(
-        json.dumps(
-            {
-                "users": {
-                    "123": {
-                        "rating": 1120.5,
-                        "total_submissions": 2,
-                        "total_solved": 1,
-                        "history": [
-                            {
-                                "old_rating": 1000,
-                                "new_rating": 1040,
-                                "delta": 40,
-                            },
-                            {
-                                "old_rating": 1040,
-                                "new_rating": 1120.5,
-                                "delta": 80.5,
-                            },
-                        ],
-                    }
-                }
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
+    stats_path.write_text(json.dumps({
+        "rating_base": 0,
+        "users": {"123": {
+            "rating": 1120.5, "ratings": {"cf": 1120.5, "at": 800},
+            "total_submissions": 4, "total_solved": 3,
+            "source_counts": {"cf": {"easy": 2}, "at": {"hard": 2}},
+            "source_solved_counts": {"cf": {"easy": 1}, "at": {"hard": 2}},
+            "problem_attempts": {"cf:easy": {"problem": "1A", "count": 2}},
+            "history": [
+                {"old_rating": 1000, "new_rating": 1040, "delta": 40},
+                {"problem": "1A", "verdict": "ACCEPTED", "old_rating": 1040,
+                 "new_rating": 1120.5, "delta": 80.5, "target_rating": 1500,
+                 "rating_awarded": True, "no_rating_reason": "obsolete"},
+            ],
+        }},
+    }), encoding="utf-8")
     stats = submission._load_stats()
     user = stats["users"]["123"]
+    assert stats["schema_version"] == 2
+    assert user["total_submissions"] == 4 and user["total_solved"] == 3
+    assert user["difficulty_solved_counts"]["hard"] == 2
+    assert user["problem_attempts"]["cf:easy"]["count"] == 2
+    assert user["history"] == [{"problem": "1A", "verdict": "ACCEPTED"}]
+    persisted = stats_path.read_text().lower()
+    assert "rating" not in persisted and "delta" not in persisted
+    assert "rating" not in json.dumps(submission.get_rank_entries()).lower()
+    before = stats_path.read_bytes()
+    assert not submission.repair_rank_stats()
+    assert stats_path.read_bytes() == before
 
-    assert stats["rating_base"] == 0
-    assert user["rating"] == 120.5
-    assert len(user["history"]) == 1
-    assert user["history"][0]["old_rating"] == 40
-    assert user["history"][0]["new_rating"] == 120.5
-    assert user["history"][0]["delta"] == 80.5
+
+def test_new_writes_cannot_resurrect_legacy_points(monkeypatch, tmp_path):
+    monkeypatch.setattr(submission, "USER_STATS_PATH", tmp_path / "users.json")
+    submission._save_stats({"rating_base": 0, "users": {
+        "123": {"rating": 9, "history": [{"delta": 3, "new_rating": 9}]},
+    }})
+    assert "rating" not in submission.USER_STATS_PATH.read_text().lower()
+    assert "delta" not in submission.USER_STATS_PATH.read_text().lower()

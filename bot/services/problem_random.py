@@ -178,11 +178,11 @@ class Difficulty:
 
 
 _DEFAULT_RATING_RANGES: dict[str, tuple[int, int | None]] = {
-    "check-in": (0, 1200),
-    "easy": (1200, 1800),
-    "medium": (1800, 2400),
-    "hard": (2400, 3000),
-    "impossible": (3000, None),
+    "check-in": (0, 1000),
+    "easy": (1000, 1500),
+    "medium": (1500, 2100),
+    "hard": (2100, 2700),
+    "impossible": (2700, None),
 }
 _DIFFICULTY_DISPLAY_NAMES: dict[str, str] = {
     "check-in": "Check-in",
@@ -212,8 +212,8 @@ def _build_difficulties_from_env(prefix: str) -> dict[str, Difficulty]:
     return difficulties
 
 
-DIFFICULTIES: dict[str, Difficulty] = _build_difficulties_from_env("CF")
-ATCODER_DIFFICULTIES: dict[str, Difficulty] = _build_difficulties_from_env("AT")
+DIFFICULTIES: dict[str, Difficulty] = _build_difficulties_from_env("AQ")
+ATCODER_DIFFICULTIES: dict[str, Difficulty] = _build_difficulties_from_env("AQ")
 
 DIFFICULTIES_BY_SOURCE: dict[str, dict[str, Difficulty]] = {
     "cf": DIFFICULTIES,
@@ -376,6 +376,7 @@ class ProblemRef:
     source: str = "cf"
     atcoder_task_id: str = ""
     atcoder_contest_id: str = ""
+    source_rating: int | None = None
 
     @property
     def key(self) -> str:
@@ -419,6 +420,7 @@ class RenderedProblem:
     tutorial_url: str = ""
     tutorial_text: str = ""
     render_version: int = RENDER_VERSION
+    source_rating: int | None = None
 
     @property
     def key(self) -> str:
@@ -470,10 +472,10 @@ def parse_source_difficulty_args(
 def difficulty_usage(command: str = "/giveup") -> str:
     lines = [f"用法：{command} <cf|at> <难度>", "Codeforces 难度："]
     for difficulty in DIFFICULTIES.values():
-        lines.append(f"- cf {difficulty.key}: rating {difficulty.range_text}")
+        lines.append(f"- cf {difficulty.key}: AQ Rating {difficulty.range_text}")
     lines.append("AtCoder 难度：")
     for difficulty in ATCODER_DIFFICULTIES.values():
-        lines.append(f"- at {difficulty.key}: difficulty {difficulty.range_text}")
+        lines.append(f"- at {difficulty.key}: AQ Rating {difficulty.range_text}")
     lines.append("中文别名：签到、简单、中等、困难、地狱")
     return "\n".join(lines)
 
@@ -860,12 +862,14 @@ async def _build_random_problem(
     raise RuntimeError(f"{return_source} {difficulty.display_name} 难度池为空")
 
 
-async def _load_problem_pool(difficulty: Difficulty, source: str = "cf") -> list[ProblemRef]:
+async def _load_problem_pool(
+    difficulty: Difficulty, source: str = "cf", *, rated_only: bool = True, prefer_cache: bool = False,
+) -> list[ProblemRef]:
     if source == "at":
-        return await _load_atcoder_problem_pool(difficulty)
+        return await _load_atcoder_problem_pool(difficulty, rated_only=rated_only, prefer_cache=prefer_cache)
 
     payload = _load_problemset_cache()
-    if payload is None or _is_cache_expired(payload):
+    if payload is None or (_is_cache_expired(payload) and not prefer_cache):
         try:
             payload = await _fetch_problemset_with_retry("cf")
             _save_json(PROBLEM_CACHE_PATH, payload)
@@ -875,11 +879,15 @@ async def _load_problem_pool(difficulty: Difficulty, source: str = "cf") -> list
                 raise
             payload = cached_payload
 
+    from bot.services.aq_rating import difficulty_ratings
+    aq = difficulty_ratings() if rated_only else {}
     problems: list[ProblemRef] = []
     for raw_problem in payload.get("problems", []):
         contest_id = raw_problem.get("contestId")
         index = raw_problem.get("index")
-        rating = raw_problem.get("rating")
+        native_rating = raw_problem.get("rating")
+        native_rating = native_rating if type(native_rating) is int else None
+        rating = aq.get(("cf", f"{contest_id}{index}")) if rated_only else (native_rating if native_rating is not None else 0)
         problem_type = raw_problem.get("type")
         tags = raw_problem.get("tags") or []
 
@@ -901,6 +909,7 @@ async def _load_problem_pool(difficulty: Difficulty, source: str = "cf") -> list
                 index=index,
                 name=str(raw_problem.get("name") or ""),
                 rating=rating,
+                source_rating=native_rating,
                 tags=list(tags),
             )
         )
@@ -908,6 +917,13 @@ async def _load_problem_pool(difficulty: Difficulty, source: str = "cf") -> list
     if not problems:
         raise RuntimeError(f"没有找到 rating {difficulty.range_text} 的 Codeforces 题目")
     return problems
+
+
+async def load_problem_catalog(source: str) -> list[ProblemRef]:
+    """Full source metadata for resolving IDs, not a difficulty calibration."""
+    return await _load_problem_pool(
+        Difficulty("catalog", "目录", -100000, None), source, rated_only=False, prefer_cache=True,
+    )
 
 
 async def _fetch_problemset() -> dict[str, Any]:
@@ -948,9 +964,11 @@ async def _fetch_problemset_with_retry(source: str) -> dict[str, Any]:
             await asyncio.sleep(PROBLEMSET_FETCH_RETRY_DELAY_SECONDS)
 
 
-async def _load_atcoder_problem_pool(difficulty: Difficulty) -> list[ProblemRef]:
+async def _load_atcoder_problem_pool(
+    difficulty: Difficulty, *, rated_only: bool = True, prefer_cache: bool = False,
+) -> list[ProblemRef]:
     payload = _load_atcoder_cache()
-    if payload is None or _is_cache_expired(payload):
+    if payload is None or (_is_cache_expired(payload) and not prefer_cache):
         try:
             payload = await _fetch_problemset_with_retry("at")
             _save_json(ATCODER_CACHE_PATH, payload)
@@ -962,6 +980,8 @@ async def _load_atcoder_problem_pool(difficulty: Difficulty) -> list[ProblemRef]
 
     problems_by_id = payload.get("problems") or {}
     models = payload.get("models") or {}
+    from bot.services.aq_rating import difficulty_ratings
+    aq = difficulty_ratings() if rated_only else {}
     refs: list[ProblemRef] = []
     if not isinstance(problems_by_id, dict) or not isinstance(models, dict):
         return refs
@@ -972,12 +992,13 @@ async def _load_atcoder_problem_pool(difficulty: Difficulty) -> list[ProblemRef]
         model = models.get(problem_id) or {}
         if not isinstance(model, dict):
             continue
-        raw_rating = model.get("difficulty")
+        native_rating = _integer_source_rating(model.get("difficulty"))
+        raw_rating = aq.get(("at", str(problem_id))) if rated_only else (native_rating if native_rating is not None else 0)
         try:
             rating = int(round(float(raw_rating)))
         except (TypeError, ValueError):
             continue
-        if rating < 0 or not difficulty.contains(rating):
+        if not difficulty.contains(rating):
             continue
 
         contest_id = str(problem.get("contest_id") or "").strip()
@@ -993,6 +1014,7 @@ async def _load_atcoder_problem_pool(difficulty: Difficulty) -> list[ProblemRef]
                 index=str(problem_id),
                 name=title,
                 rating=rating,
+                source_rating=native_rating,
                 tags=[],
                 atcoder_task_id=str(problem_id),
                 atcoder_contest_id=contest_id,
@@ -1068,6 +1090,7 @@ async def _render_problem(
             deepseek_model = deepseek._model
             obfuscated = await deepseek.obfuscate_statement(statement_blocks)
             if obfuscated:
+                deepseek_model = getattr(deepseek,"model_used",deepseek._model)
                 statement_blocks = _restore_image_data(obfuscated, statement_blocks)
                 statement_blocks = _sanitize_block_math(statement_blocks)
                 obfuscation_mode = "deepseek"
@@ -1121,6 +1144,7 @@ async def _render_problem(
         contest_id=problem.contest_id,
         index=problem.key if source == "at" else problem.index,
         rating=problem.rating,
+        source_rating=problem.source_rating,
         tags=problem.tags,
         original_name=problem.name,
         url=problem.url,
@@ -1173,7 +1197,6 @@ def _problem_ref_info(problem: ProblemRef) -> dict[str, Any]:
         "contest_id": problem.contest_id,
         "index": problem.index,
         "name": problem.name,
-        "rating": problem.rating,
         "tags": problem.tags,
         "url": problem.url,
     }
@@ -3479,17 +3502,29 @@ def _read_rendered_problem(raw: Any) -> RenderedProblem | None:
     if render_version < RENDER_VERSION:
         return None
     try:
+        from bot.services.aq_rating import get_problem_rating, map_source_rating
+
+        source = str(raw.get("source") or "cf")
+        key = str(raw["index"]) if source == "at" else f'{raw["contest_id"]}{raw["index"]}'
+        native_rating = _integer_source_rating(raw.get("source_rating"))
+        aq_rating = map_source_rating(source,native_rating) if native_rating is not None else get_problem_rating(source,key)
+        if aq_rating is None:
+            return None
+        difficulty = str(raw["difficulty"])
+        if difficulty in DIFFICULTIES_BY_SOURCE[source] and not DIFFICULTIES_BY_SOURCE[source][difficulty].contains(aq_rating):
+            return None
         return RenderedProblem(
-            source=str(raw.get("source") or "cf"),
+            source=source,
             contest_id=int(raw["contest_id"]),
             index=str(raw["index"]),
-            rating=int(raw["rating"]),
+            rating=aq_rating,
+            source_rating=_integer_source_rating(raw.get("source_rating")) if raw.get("source_rating") is not None else cached_source_rating(source, key),
             tags=list(raw.get("tags") or []),
             original_name=str(raw.get("original_name") or ""),
             url=str(raw["url"]),
             difficulty=str(raw["difficulty"]),
-            statement_image=str(raw["statement_image"]),
-            samples_image=str(raw["samples_image"]),
+            statement_image=str(_cached_statement_path(raw)),
+            samples_image=str(_cached_statement_path(raw)),
             generated_at=str(raw["generated_at"]),
             time_limit=str(raw.get("time_limit") or ""),
             memory_limit=str(raw.get("memory_limit") or ""),
@@ -3504,6 +3539,35 @@ def _read_rendered_problem(raw: Any) -> RenderedProblem | None:
         return None
 
 
+
+def _integer_source_rating(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return round(float(value))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def cached_source_rating(source: str, key: str) -> int | None:
+    """Display-only source difficulty; never substitute AQ values for it."""
+    if source == "at":
+        payload = _load_atcoder_cache() or {}
+        return _integer_source_rating((payload.get("models", {}).get(key) or {}).get("difficulty"))
+    payload = _load_problemset_cache() or {}
+    for raw in payload.get("problems", []):
+        if f"{raw.get('contestId')}{raw.get('index')}" == key:
+            return _integer_source_rating(raw.get("rating"))
+    return None
+
+
+def format_problem_ratings(problem: RenderedProblem) -> str:
+    native = getattr(problem, "source_rating", None)
+    if native is None:
+        native = cached_source_rating(problem.source, problem.key)
+    return f"{problem.source} rating {native if native is not None else '暂无'}，AQ rating {problem.rating}"
+
+
 def _is_complete_rendered_problem(problem: RenderedProblem | None) -> bool:
     if problem is None:
         return False
@@ -3515,9 +3579,23 @@ def _is_complete_rendered_problem(problem: RenderedProblem | None) -> bool:
     return Path(problem.statement_image).exists()
 
 
+def _cached_statement_path(raw: dict[str, Any]) -> Path | None:
+    statement=raw.get("statement_image")
+    if not statement:
+        return None
+    path=Path(statement)
+    if path.is_file():
+        return path
+    source=str(raw.get("source") or "cf")
+    if source not in DIFFICULTIES_BY_SOURCE:
+        return None
+    root=_rendered_dir_for(source).resolve()
+    relocated=(root/path.parent.name/path.name).resolve()
+    return relocated if relocated.is_relative_to(root) and relocated.is_file() else None
+
+
 def _rendered_files_exist(raw: dict[str, Any]) -> bool:
-    statement = raw.get("statement_image")
-    return bool(statement and Path(statement).exists())
+    return _cached_statement_path(raw) is not None
 
 
 def _load_json(path: Path) -> Any:

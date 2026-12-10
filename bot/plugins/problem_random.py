@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from nonebot.plugin import PluginMetadata
 from bot.services.problem_random import (
     DIFFICULTIES_BY_SOURCE,
     RenderedProblem,
+    format_problem_ratings,
     difficulty_usage,
     giveup_to_next,
     get_current_problem,
@@ -69,26 +71,26 @@ async def handle_giveup(bot: Bot, event: Event, args: Message = CommandArg()) ->
         if state_key in _giveup_running:
             await giveup_cmd.finish(
                 reply_prefix
-                + MessageSegment.text("当前题正在执行放弃并刷新，本次请求不计入新题投票。")
+                + MessageSegment.text("正在换题，等一下，这票不算到新题里。")
             )
         immunity_until = _giveup_immunity_until.get(state_key, 0.0)
         if now < immunity_until:
             remain = int(immunity_until - now)
             await giveup_cmd.finish(
                 reply_prefix
-                + MessageSegment.text(f"新题免死金牌生效中，{remain} 秒后才可投票放弃。")
+                + MessageSegment.text(f"这题刚出，再等 {remain} 秒才能投票放弃。")
             )
 
         voters = _giveup_votes.setdefault(state_key, set())
         if user_id in voters:
             await giveup_cmd.finish(
-                reply_prefix + MessageSegment.text(f"你已经投过本题放弃票了。当前 {len(voters)}/{required_votes}。")
+                reply_prefix + MessageSegment.text(f"你已经投过了，现在 {len(voters)}/{required_votes} 票。")
             )
         voters.add(user_id)
         if len(voters) < required_votes:
             await giveup_cmd.finish(
                 reply_prefix
-                + MessageSegment.text(f"已记录放弃票。当前 {len(voters)}/{required_votes}。")
+                + MessageSegment.text(f"算你一票，现在 {len(voters)}/{required_votes} 票。")
             )
 
     # Serialize requests for the same difficulty so only one render runs.
@@ -104,17 +106,17 @@ async def handle_giveup(bot: Bot, event: Event, args: Message = CommandArg()) ->
                 )
                 await send_solution_image(bot, event, old_problem)
             else:
-                await giveup_cmd.send(reply_prefix + MessageSegment.text("当前没有可揭示的题目，将直接准备下一题。"))
+                await giveup_cmd.send(reply_prefix + MessageSegment.text("现在还没有题，直接出一道。"))
 
             await giveup_cmd.send(
-                reply_prefix + MessageSegment.text(f"正在准备 {source} {difficulty.display_name} 难度下一题，请稍候…")
+                reply_prefix + MessageSegment.text(f"在找 {source} {difficulty.display_name} 的下一题，等一下。")
             )
 
             try:
                 problem = await advance_problem(difficulty_key, source=source)
-            except Exception as exc:
+            except Exception:
                 logger.exception("Failed to prepare random problem")
-                await giveup_cmd.finish(f"随机题准备失败：{exc}")
+                await giveup_cmd.finish("题目没准备好，稍后再试一下。")
 
             _giveup_votes[state_key] = set()
             _giveup_immunity_until[state_key] = time.time() + _GIVEUP_IMMUNITY_SECONDS
@@ -126,6 +128,9 @@ async def handle_giveup(bot: Bot, event: Event, args: Message = CommandArg()) ->
 
 @cur_cmd.handle()
 async def handle_cur(bot: Bot, event: Event, args: Message = CommandArg()) -> None:
+    from bot.plugins.contest import try_cur
+    if isinstance(event,MessageEvent) and await try_cur(bot,event,args.extract_plain_text().strip()):
+        await cur_cmd.finish()
     if not is_superuser(event) and not algo_enabled_for_event(event):
         await cur_cmd.finish()
 
@@ -136,8 +141,8 @@ async def handle_cur(bot: Bot, event: Event, args: Message = CommandArg()) -> No
     problem = get_current_problem(difficulty_key, source=source)
     if problem is None:
         await cur_cmd.finish(
-            f"当前没有 {source} {DIFFICULTIES_BY_SOURCE[source][difficulty_key].display_name} 难度题目缓存。"
-            f"请先使用 /giveup {source} {difficulty_key}。"
+            f"{source} {DIFFICULTIES_BY_SOURCE[source][difficulty_key].display_name} 还没有题。"
+            f"先发 /giveup {source} {difficulty_key} 出一道。"
         )
 
     await send_problem_image(bot, event, problem)
@@ -156,7 +161,6 @@ def _problem_info(problem: RenderedProblem) -> dict[str, object]:
         "contest_id": problem.contest_id,
         "index": problem.index,
         "name": problem.original_name,
-        "rating": problem.rating,
         "tags": problem.tags,
         "tutorial_url": problem.tutorial_url,
     }
@@ -166,15 +170,20 @@ def _format_giveup_message(problem: RenderedProblem) -> str:
     prefix = "CF" if problem.source == "cf" else "AT"
     problem_id = f"{problem.contest_id}{problem.index}" if problem.source == "cf" else problem.index
     return (
-        "已放弃当前题目。\n"
+        f"放弃了，这题{format_problem_ratings(problem)}。\n"
         f"原题：{prefix}{problem_id} - {problem.original_name}\n"
-        f"rating：{problem.rating}\n"
         f"链接：{problem.url}"
     )
 
 
 async def advance_problem(difficulty_key: str, source: str = "cf") -> RenderedProblem:
     problem = await giveup_to_next(difficulty_key, source=source)
+    from bot.services.submission_refs import cleanup_completed_submission_refs
+
+    try:
+        cleanup_completed_submission_refs()
+    except (OSError, sqlite3.Error):
+        logger.warning("Cannot clean up completed submission references")
     warm_states_in_background(difficulty_key, exclude_keys={problem.key}, source=source)
     return problem
 
@@ -206,7 +215,7 @@ async def send_solution_image(bot: Bot, event: Event, problem: RenderedProblem) 
             event,
             _reply_to_event(event) + MessageSegment.text(
                 f"{'CF' if problem.source == 'cf' else 'AT_'}{problem.key}\n"
-                "题解图片暂时无法生成，先发送文字题解：\n" + (problem.ai_brief or "暂无缓存题解。")
+                "题解图片没生成出来，先发文字：\n" + (problem.ai_brief or "这题暂时没有题解。")
             ),
         )
         return

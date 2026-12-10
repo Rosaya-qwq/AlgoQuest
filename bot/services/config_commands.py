@@ -33,7 +33,7 @@ def update_config_reply(event: Event, text: str) -> str:
         return INIT_USAGE
     updated = init_args_to_config(parsed)
     set_config_for_event(event, updated)
-    return f"已更新{label}配置。\n" + format_group_config(group_id_from_event(event), updated)
+    return f"{label}的配置改好了。\n" + format_group_config(group_id_from_event(event), updated)
 
 
 def show_config_reply(event: Event) -> str:

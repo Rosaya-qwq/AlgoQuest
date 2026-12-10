@@ -27,13 +27,13 @@
 
 - `/ping`：检查机器人是否在线；默认返回 `pong`，可在 `.env` 中配置为发送个人图片表情包。
 - `/help`：查看当前指令和各难度 rating 区间。
-- `/giveup <cf|at> <难度>`：在当前群 `algo:enable` 时可用，普通群成员按本群 `giveup:count` 投票放弃当前题；全局超管和本群群管理可直接放弃。放弃后揭示原题名称、链接、rating 和简要题解，然后刷新下一题。仍兼容 `/random`、`随机题` 别名。
+- `/giveup <cf|at> <难度>`：在当前群 `algo:enable` 时可用，普通群成员按本群 `giveup:count` 投票放弃当前题；全局超管和本群群管理可直接放弃。放弃后揭示原题名称、链接和简要题解，然后刷新下一题。仍兼容 `/random`、`随机题` 别名。
 - `/add <uid>` / `/remove <uid>`：管理员维护黑名单，黑名单用户不能使用机器人指令。
 - `/del <uid>`：超级管理员删除某个用户在榜单中的所有数据。
 - `/cur <cf|at> <难度>`：在当前群 `algo:enable` 时可用，重新发送当前难度的题面图片，避免题面被聊天记录刷走。
-- `/submit <cf|at> <难度> <题解描述>`：在当前群 `algo:enable` 时可用，提交当前难度题目的题解描述，由 DeepSeek 进行思路评审，并更新本地 rating 与难度计数。
+- `/submit <cf|at> <难度> <题解描述>`：在当前群 `algo:enable` 时可用，提交当前难度题目的题解描述，由 DeepSeek 进行思路评审，只记录提交次数和各难度解题数。
 - `/pass <cf|at> <难度>`：在当前群 `algo:enable` 时，本群群管理或全局超管回复用户提交消息，强制通过当前题；不能手动输入 uid，一血已产生时无效。
-- `/rank`：在当前群 `algo:enable` 时可用；`rank:self` 时普通用户只能查看自己，`rank:all` 时全体可查看全体排行榜，本群群管理和全局超管始终可查看全体。图片包含头像、用户名、uid、CF/AT rating 和五档难度通过数。
+- `/rank`：在当前群 `algo:enable` 时可用；`rank:self` 时普通用户只能查看自己，`rank:all` 时全体可查看全体排行榜，本群群管理和全局超管始终可查看全体。图片包含头像、用户名、uid、总通过数和五档难度通过数。
 - `/emoji <表情或ID>`：在当前群 `emoji:enable` 时可用；全局超管任意时刻可用。给本条消息贴同款 QQ 表情；如果引用某条消息，则只给被引用的消息贴表情。群成员单独发送一个 Unicode 表情或 QQ 表情时，也会触发跟贴；全局超管发送 Unicode 表情且贴成功后会自动学习绑定。`/emoji 368` 这类数字会直接作为 SnowLuma / OneBot 表情回应 ID 尝试贴上，不可用时返回“表情不可用”。手动给某条消息贴表情时，机器人会尝试给同一条消息贴同款表情；失败时静默。`/emoji <表情>=<ID>` 可以绑定 Unicode 表情与贴表情 ID，`/emoji <表情>!=<ID>` 删除绑定；绑定左侧必须是单个 Unicode 表情，右侧必须全为数字，变体选择符会被规范化去重。未绑定 Unicode 表情会尝试用 Unicode 十进制码点作为 ID，贴成功后自动绑定。
 - `/init <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable>`：超级管理员或 Bot 自身账号修改当前群/私聊配置。支持只传部分项，例如 `/init algo:enable`，省略项保持原值。新群和未授权私聊默认各功能关闭。
 - `/config`：查看当前群或私聊配置，附带一行可直接复制执行的 `/init ...` 命令。
@@ -96,6 +96,101 @@ ALGOQUEST_PING_IMAGE_SUMMARY=pong
 
 收藏与题解消息关联保存到运行数据目录的 `stars/stars.sqlite3`，默认路径为 `data/stars/stars.sqlite3`。数据库只保存用户 ID、题号、收藏时间以及机器人的题解消息 ID；不保存引用图片及其下载地址。
 
+## ChatGPT 订阅额度与统一 AI 路由
+
+翻译、练习/比赛判题、题解生成及无原站分数题目的内容估值统一走 `bot/services/ai_router.py`：优先使用 ChatGPT 订阅包含的 Codex 额度，不需要 OpenAI API Key；不可用时回退原 DeepSeek API。原判题提示和题解渲染继续复用。
+
+```env
+GPT_ENABLED=true
+GPT_MODEL=gpt-6.2-sol
+GPT_REASONING_EFFORT=high
+GPT_MIN_REMAINING_PERCENT=10
+GPT_QUOTA_LIMIT_ID=codex
+GPT_CODEX_COMMAND=
+GPT_CODEX_HOME=.private/codex
+GPT_HTTP_PROXY=http://127.0.0.1:17898
+GPT_QUOTA_TIMEOUT_SECONDS=25
+GPT_TIMEOUT_SECONDS=600
+GPT_RETRY_COOLDOWN_SECONDS=60
+GPT_MAX_OUTPUT_CHARS=100000
+AI_PROXY_COMMAND=
+AI_PROXY_NODE_FILE=.private/proxy/node.json
+```
+
+路由通过官方 Codex app-server 的 `account/rateLimits/read` 读取当前账号额度，每次发起 GPT 请求前取短周期和周窗口的最小剩余比例，达到阈值才使用。任一窗口低于阈值、额度未知、未登录、代理异常、超时或无效输出均回退 DeepSeek；失败后冷却一段时间再检查。按请求开始时的额度选择，无法预知单次请求最终消耗。不会使用额外 credits 绕过阈值，也不会自动兑换额度重置券。若选择了有独立限额桶的模型，同时设置对应的 `GPT_QUOTA_LIMIT_ID`。
+
+GPT 请求共享一个并发锁，每次创建独立的临时对话，不携带前一次用户内容，不允许 shell、MCP、联网或交互工具；输出完成后关闭子进程。GPT 不可用且 DeepSeek 也没配置时会按原功能的异常路径处理，不会伪造判题结果。`GPT_ENABLED=false` 可切回 DeepSeek，`GPT_HTTP_PROXY` 留空表示 GPT 直连；题库代理 `PROBLEM_HTTP_PROXY` 与 DeepSeek 网络保持独立。
+
+### 接入另一个订阅账号
+
+在实际运行 Bot 的同一台机器、同一个操作系统用户下执行。默认 `GPT_CODEX_HOME=.private/codex`，与个人 Codex 登录隔离。授权、节点、程序统一放在项目 `.private/`，所有相对路径以项目根目录解析，换服务器路径不用改：
+
+```bash
+# 安装官方 CLI（二选一）：
+npm install -g @openai/codex
+# 或用本项目下载并校验原生 CLI，无需 Node.js：
+.venv/bin/python -m scripts.ai_setup install-codex
+# 原生安装默认放在 .private/bin/，GPT_CODEX_COMMAND 留空会自动找到它。
+
+.venv/bin/python -m scripts.ai_setup login
+```
+
+登录命令会展示官方设备授权链接和一次性代码。在浏览器先切换到准备给机器人使用的 ChatGPT Pro 账号，再打开链接完成授权；账号密码不填进 `.env`。若账号禁止设备授权，需要先在 ChatGPT 的 Codex 安全设置允许设备授权；也可使用官方 CLI 的浏览器登录配合 SSH 转发 1455 端口。**授权文件仅放在 Git 忽略的 `.private/` 中，不复制到聊天或 Git，也不把令牌写进脚本。** 普通同步不传私密目录，只有显式 `--push --private` 才传必要授权与节点文件到指定服务器。
+
+登录后检查额度，此命令只查询，不运行推理：
+
+```bash
+.venv/bin/python -m scripts.ai_setup quota
+```
+
+Windows 将 `.venv/bin/python` 替换为 `.venv\Scripts\python.exe`。若手动使用 CLI 登录，务必先将环境变量 `CODEX_HOME` 设成 `.env` 中 `GPT_CODEX_HOME` 的绝对路径；用上面的辅助命令会自动处理。需要换账号时重新执行 `login`。其他机器可以显式同步 `.private/`，或在那里单独配置并登录；代理进程需要在目标机器重新启动。
+
+### 本机单节点代理
+
+节点密钥放在 Git 忽略的 `AI_PROXY_NODE_FILE`，内容是一个 Mihomo 节点 JSON 对象，包含该节点自己的连接字段；不要放整份机场订阅。默认位置 `.private/proxy/node.json`，生成的运行配置也保存在 `.private/proxy/`，只监听回环地址，不设置系统代理或 TUN。
+
+```bash
+.venv/bin/python -m scripts.ai_setup install-proxy
+.venv/bin/python -m scripts.ai_setup proxy-start
+.venv/bin/python -m scripts.ai_setup proxy-check
+.venv/bin/python -m scripts.ai_setup proxy-stop
+```
+
+`install-proxy` 校验官方发布的 SHA-256，`install-codex` 校验 npm 发布的 SHA-512。`proxy-check` 仅显示连通状态及出口国家，不打印节点凭据。Bot 启动前先启动本机代理；关闭代理时，下一次 AI 请求自动回退 DeepSeek。需要常驻管理时可将 `python -m scripts.ai_setup proxy-run` 交给本机服务管理器。安装下载可使用当前终端的标准 HTTP(S) 代理环境变量，凭据不会写入脚本参数或仓库。
+
+`.env` 和整个 `.private/` 始终由 Git 忽略；Git 仅包含代码、公开锚点和无凭据的 `.env.example`。`ai_setup.py` 没有上传功能；本地保留的 `sync_vlab.sh` 只有显式加 `--private` 才上传必要私密文件。
+
+目录结构：
+
+```text
+.private/
+  bin/                 # 本机系统对应的 Codex、Mihomo 程序
+  codex/auth.json      # 机器人专用订阅授权
+  proxy/node.json      # 单个代理节点配置
+```
+
+若使用本地 Vlab 同步工具，首次可以执行（同步工具本身不进 Git，也不传服务器）：
+
+```bash
+./sync_vlab.sh --push --private --dry-run  # 先看待上传文件
+./sync_vlab.sh --push --private            # 上传代码、.env、授权、节点和程序
+./sync_vlab.sh --push --private --data     # 同时上传 data
+./sync_vlab.sh --push --private --keep-env # 保留服务器自己的 .env
+```
+
+普通 `--push` 默认排除整个 `.private/`，服务器已有授权也不会被覆盖。显式 `--private` 仅允许上传 `.private/bin/`、`.private/codex/auth.json`、`.private/proxy/node.json`；Codex 数据库、会话、日志、锁文件，以及代理运行配置、PID、缓存均不上传。默认仍按原规则同步 `.env`，服务器 Token 不同时用 `--keep-env`，并在服务器 `.env` 补上本节 GPT 配置。
+
+同为 Linux 且架构一致时可以直接使用同步的原生程序；从 Windows 复制到 Linux、架构不同时，在服务器重新运行 `install-codex` / `install-proxy` 安装对应程序。首次同步后，在服务器的项目目录、Bot 服务所属用户下执行：
+
+```bash
+.venv/bin/python -m scripts.ai_setup proxy-start
+.venv/bin/python -m scripts.ai_setup quota
+# 授权失效或需要换账号时再登录：
+.venv/bin/python -m scripts.ai_setup login
+```
+
+确认服务器 `.env` 已启用 GPT 后重启 Bot。代理运行配置会按服务器自己的绝对路径重新生成，不使用本机 PID。日常更新用普通 `--push`；需要替换服务器账号/节点时再显式加 `--private`。
+
 ## DeepSeek AI 评审 / 中文翻译 / LaTeX 公式渲染 启用说明
 
 ### LaTeX 公式渲染
@@ -103,31 +198,27 @@ ALGOQUEST_PING_IMAGE_SUMMARY=pong
 
 ### DeepSeek 提交评审
 
-`/submit` 需要配置 `DEEPSEEK_API_KEY`。题面 AI 只做中文翻译，不再做场景混淆。
+`/submit` 可使用上面的 GPT 订阅路由；`DEEPSEEK_API_KEY` 用作回退，关闭 GPT 时为必填。题面 AI 只做中文翻译，不再做场景混淆。
 
 ```env
 DEEPSEEK_API_KEY=你的API Key
 DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-flash
 DEEPSEEK_TRANSLATION_ENABLED=true
 DEEPSEEK_TIMEOUT_SECONDS=1800
 DEEPSEEK_MAX_TOKENS=24000
-DEEPSEEK_JUDGE_MAX_TOKENS=65536
+DEEPSEEK_JUDGE_MAX_TOKENS=131072
 ALGOQUEST_DATA_DIR=
-CF_RATING_CHECK_IN=0,1200
-CF_RATING_EASY=1200,1800
-CF_RATING_MEDIUM=1800,2400
-CF_RATING_HARD=2400,3000
-CF_RATING_IMPOSSIBLE=3000,inf
-AT_RATING_CHECK_IN=0,1200
-AT_RATING_EASY=1200,1800
-AT_RATING_MEDIUM=1800,2400
-AT_RATING_HARD=2400,3000
-AT_RATING_IMPOSSIBLE=3000,inf
+AQ_RATING_CHECK_IN=0,1000
+AQ_RATING_EASY=1000,1500
+AQ_RATING_MEDIUM=1500,2100
+AQ_RATING_HARD=2100,2700
+AQ_RATING_IMPOSSIBLE=2700,inf
 ```
 
 `ALGOQUEST_DATA_DIR` 默认留空即可，此时运行数据固定存放在项目根目录的 `data/` 下，不受 systemd `WorkingDirectory` 影响。只有当你想把榜单、群配置、题目缓存等运行数据单独放到别的磁盘时，才需要填写绝对路径，例如 `/var/lib/algoquest`。
 
-判题使用 `deepseek-flash` 的高强度思考和 JSON 输出模式；`DEEPSEEK_JUDGE_MAX_TOKENS` 是独立的推理加回答预算，默认 65536。被截断时最多扩大预算到 131072 并重试一次，异常或空结果不会写入榜单。`DEEPSEEK_TIMEOUT_SECONDS` 默认 1800 秒。
+判题使用 `deepseek-flash`（官方当前对应 V4.1 Flash）的高强度思考和 JSON 输出模式。翻译、判题和题解统一读取 `DEEPSEEK_MODEL`，默认 `deepseek-flash`；旧的分任务、分难度模型配置仍不生效。`DEEPSEEK_JUDGE_MAX_TOKENS` 是独立的推理加回答预算，默认 131072；被截断时预算翻倍重试一次，最多 393216，异常或空结果不会写入榜单。`DEEPSEEK_TIMEOUT_SECONDS` 默认 1800 秒。
 
 **判题宽严度**：评审关键算法或具体构造，以及关键性质的证明思路。直观理由、交换思路、归纳方向或不变量的轮廓即可，不要求完整形式化证明、常规边界和实现细节。核心思路正确且没有确切反例时倾向通过；关键词堆砌、核心构造/证明缺失、明确逻辑错误和明显超限的复杂度仍不通过。不强制两组额外数据，辅助核验为 UNKNOWN 不会机械拒绝。checks 必须存在，score 与 confidence 至少 0.5；核心核验被明确判 FAIL 时不能通过。AI 思路评审不会编译运行程序。
 
@@ -164,11 +255,11 @@ NICKNAME=["AlgoQuest","算法练习"]
 ALGOQUEST_DISPLAY_NAME=AlgoQuest
 ALGOQUEST_RANKLIST_TITLE="{app_name} Ranklist"
 ALGOQUEST_RANKLIST_SUBTITLE="Ranked by solved count: IMP/H/M/E/CI."
-ALGOQUEST_RANKLIST_FOOTER="Same solved vector shares rank; rating is shown as reference only."
+ALGOQUEST_RANKLIST_FOOTER="Same solved vector shares rank."
 ALGOQUEST_USER_RANK_TITLE="{user_name}'s {app_name} Card"
 ```
 
-排行榜排序按各难度通过数进行：`impossible -> hard -> medium -> easy -> check-in`。每档数量会补零拼成内部排序键，并按字典序降序排序；排序键只用于排序，不会显示在榜单图片里。五档通过数为 CF 与 AtCoder 的合计，rating 只作为展示信息。启动时会自动修复旧版排行榜数据，把已有 `source_solved_counts` 重新汇总到总通过数。
+排行榜排序按各难度通过数进行：`impossible -> hard -> medium -> easy -> check-in`。每档数量会补零拼成内部排序键，并按字典序降序排序；排序键只用于排序，不会显示在榜单图片里。五档通过数为 CF 与 AtCoder 的合计，不计算或展示个人积分。启动时会自动修复旧版排行榜数据，把已有 `source_solved_counts` 重新汇总到总通过数。
 
 用法：
 
@@ -176,27 +267,38 @@ ALGOQUEST_USER_RANK_TITLE="{user_name}'s {app_name} Card"
 /submit cf easy 我的做法是先排序，然后用双指针维护……
 ```
 
+补充思路时，可以引用自己上一条提交，再发：
+
+```text
+/submit cf easy 这里补一下为什么这样选是对的……
+```
+
+引用的提交还引用了更早的提交时，会一起带上，按从旧到新排列；后面的内容明确修正前文时，以修正为准。也可以引用后只发 `/submit cf easy`，重新提交已有内容。只能引用当前群/私聊中、自己对当前这道题的提交，按实际题目及出题轮次核对；其他人、其他题目、普通聊天或没有记录的旧消息都无效。无效引用会说明原因，有新内容时只判新内容，没有新内容则不判题。
+
+引用记录只从新版本实际收到的 `/submit` 建立，不读取整段聊天，也不递归请求 QQ 历史消息。每条只存这次新写的文本、父提交消息 ID，以及核验作者和题目所需的信息，不重复保存整条引用链。保存位置为 `data/submissions/references.sqlite3`（支持 `ALGOQUEST_DATA_DIR`），换题时立即清理旧轮次记录，后台每分钟清理一次，最多保留 24 小时、1000 条。重启后仍可使用未过期的记录；断链或记录已清理时会提示，不会悄悄把残缺的链交给判题。每条链含本次提交最多 20 条，合并后的文本最多 48000 字符；超限需要整理成一条再交，不会静默截断。清理引用不影响解题统计。
+
+判题只发一条接收/排队提示和一条结果，引用情况合并在接收提示里；结果保留通过情况、提交次数和具体问题，去掉重复总结、置信度及固定的“复杂度已检查”等文案。
+
 评审结果会写入：
 
 ```text
 data/submissions/users.json
 ```
 
+练习判题不计算个人 Rating：`/submit` 和 `/pass` 只累计提交和解题数。通过时回复 `过了，这题cf rating 2800，AQ rating 2650。`，放弃时同样列出原站和 AQ 两套题目难度；AT 题显示 `at rating`（AtCoder Problems difficulty）。原站未提供时显示“暂无”，不会拿 AQ 分数代填。原站分数仅用于展示，AQ 分组、Perf 和比赛积分都不依赖它。榜单和题解图片不显示个人积分。
+
+首次运行新版本时，会自动迁移 `submissions/users.json`，删除旧的积分、涨分和历史积分字段，保留解题数与提交次数。旧榜单、题解 PNG 会清理并按新样式重新生成；当前题面、题库、题解配图、收藏、群/私聊配置不受影响。迁移标记在 `data/practice_schema.json`，迁移不会每次启动都清空图片缓存。
+
 ### 题目难度区间配置
 
-CF 与 AtCoder 的五档随机题区间都从 `.env` 读取，格式是 `min,max`，区间为左闭右开 `[min, max)`；最后一档可以写 `inf`。默认两边保持一致：
+CF 与 AtCoder 共用 AQ 自有难度刻度。五档区间从 `.env` 的 `AQ_RATING_*` 读取，格式是 `min,max`，区间左闭右开 `[min, max)`，最后一档可写 `inf`。旧 `CF_RATING_*` 和 `AT_RATING_*` 已不再参与分组：
 
 ```env
-CF_RATING_CHECK_IN=0,1200
-CF_RATING_EASY=1200,1800
-CF_RATING_MEDIUM=1800,2400
-CF_RATING_HARD=2400,3000
-CF_RATING_IMPOSSIBLE=3000,inf
-AT_RATING_CHECK_IN=0,1200
-AT_RATING_EASY=1200,1800
-AT_RATING_MEDIUM=1800,2400
-AT_RATING_HARD=2400,3000
-AT_RATING_IMPOSSIBLE=3000,inf
+AQ_RATING_CHECK_IN=0,1000
+AQ_RATING_EASY=1000,1500
+AQ_RATING_MEDIUM=1500,2100
+AQ_RATING_HARD=2100,2700
+AQ_RATING_IMPOSSIBLE=2700,inf
 ```
 
 ### DeepSeek 中文翻译
@@ -212,8 +314,8 @@ DEEPSEEK_TRANSLATION_ENABLED=true # 设为 true 启用题面中文翻译
 - `DEEPSEEK_TRANSLATION_ENABLED=true` → 只把题面翻译成简体中文，不改变题目背景和本意
 - 旧变量 `DEEPSEEK_OBFUSCATION=true` 仍兼容为“启用翻译”，但不会再混淆题面
 - API 调用失败时自动回退为原始题面，不影响 `/giveup` 正常使用
-- 所有 DeepSeek 调用共用一个异步锁；同一时刻只会发送一个翻译、题解或判题请求，适合 2 核 2G 服务器。
-- 翻译、判题和题解在全部难度下固定使用 `deepseek-flash`。旧版 `.env` 中的分任务、分难度模型变量已不再参与选模；部署时可删除这些旧行。
+- GPT 请求统一串行以便检查额度；DeepSeek 翻译、题解及练习判题共用异步锁，比赛判题另有并发上限。
+- 关闭 GPT 或回退时，翻译、判题和题解在全部难度下使用 `.env` 中的 DeepSeek 模型，默认 `deepseek-flash`。旧版 `.env` 中的分任务、分难度模型变量已不再参与选模；部署时可删除这些旧行。
 - `DEEPSEEK_BASE_URL` 留空时自动使用 `https://api.deepseek.com`；填写自定义地址时必须包含 `http://` 或 `https://`，且只填写 API 根地址，不要追加 `/chat/completions`。
 
 **首次启用翻译后**，旧缓存题目仍是英文的。执行以下命令清除缓存：
@@ -567,6 +669,187 @@ curl -I -L \
 - 洛谷尚未搬运某道题时，bot 会跳过该随机候选并继续抽取下一题，不会把不存在的页面写入缓存。
 - VJudge fallback 会把 VJudge 的分段题面 JSON 转成现有 CF 渲染器使用的 `.problem-statement`，并从 VJudge 页面读取时间限制、空间限制和 editorial 链接。
 
+## AQ 难度与比赛建立
+
+AQ 是本项目自己的整数刻度，CF rating / AT difficulty 通过固定映射得到题目 AQ 难度。玩家初始 Rating 默认 1500，可用 `AQ_INITIAL_RATING` 修改；题目 AQ 难度、个人 Rating 和单场 Perf 分别保存。
+
+题目难度采用固定的单调分段映射，CF rating / AT difficulty 只负责确定 AQ 初值，比赛结果不再修正题目难度。同题源的相同原站分数始终得到相同整数 AQ 分数，不会逐题随机让 AI 打分。
+
+默认锚点在 `source/aq_rating_mapping.json`。它由现有内容评估样本做单调拟合得到，是本项目约定的起始刻度，不代表官方跨站能力等价。`source/aq_difficulty_seeds.json` 保留评估依据；其中有原站分数的题也统一服从映射，个别评估不覆盖公式。仅无原站分数的题允许独立内容估值并缓存。
+
+相邻锚点为 `(r0,a0)`、`(r1,a1)` 时，计算 `AQ = round(a0 + (r-r0)*(a1-a0)/(r1-r0))`；超出端点按最近线段外推，最终限制在 0–5000。可以在 `.env` 中替换锚点，原站分数严格递增，AQ 分数非递减；留空沿用文件中的默认值：
+
+```env
+AQ_RATING_CF_ANCHORS=
+AQ_RATING_AT_ANCHORS=
+# 自定义格式示例（仅说明语法）：AQ_RATING_CF_ANCHORS='[[0,0],[1000,700],[2000,1700],[4000,4000]]'
+```
+
+两站统一按 AQ 分组：签到 `[0,1000)`、简单 `[1000,1500)`、中等 `[1500,2100)`、困难 `[2100,2700)`、地狱 `[2700,inf)`，仍可通过 `AQ_RATING_*` 修改。原站分数存在的题直接映射进入题池，不需逐题调用 AI。
+
+每场比赛保留选题当时的 AQ 难度快照，用这套快照计算所有人的 Perf；比赛结果只影响选手个人 Rating。调整映射需要重启，正在进行的比赛不追溯改分。无分题内容估值缓存于 `data/aq_rating/ratings.sqlite3`，比赛和个人 Rating 存于 `data/contests/contests.sqlite3`，与练习统计分开。
+
+比赛服务包含建赛、定时通知、PDF、私聊提交、ACM榜、封榜滚榜和零和结算。自动化验证使用临时数据库与模拟QQ接口；群文件API的实际支持仍需在部署后的SnowLuma中验证，不向真实联系人发送测试消息。
+
+超管在私聊中建立比赛：
+
+```text
+/contest name:蓝毛杯#0 times:YYYY/MM/DD,HH:MM duration:60 penalty:5 difficulty:[1,1,1,1,1] frozen:15
+/contest help
+```
+
+把日期替换为将来的北京时间。默认时长 60 分钟、错误罚时 5 分钟，`duration` 和 `penalty` 可省略。五个数字依次是签到、简单、中等、困难、地狱的题数，总题数为 1–52。CF/AT 在符合 AQ 区间的来源中随机混选，不接受 `source:` 参数。同名未删除比赛不能重复建立，答题时间区间不能与同Bot的其他比赛重叠，生成 ID 如 `C000001`。相邻比赛可以前一场截止后立即开始；无ID提交只绑定当前答题时段，上一场赛后滚榜不会接收新提交。
+
+建赛后后台选题、准备题面与参考内容，再给创建者发纯文字管理员题单：`1. 题号 链接 难度 AQ 分数`，按 AQ 难度升序，不渲染管理员图片。题面准备可能耗时；失败保留记录。
+
+```text
+/contest C000001
+/contest + CF1A
+/contest - ARC_001B
+/contest retry C000001
+/contest del C000001
+```
+
+查看比赛会选中它，`+/-` 修改当前选中的比赛。支持实际题号和旧 AT 字母别名。已有题目顺序不重排，管理员视图仍按难度显示；开赛时另生成、持久化一次统一的正式随机顺序，再发给创建者，开赛后禁止修改。删除会取消比赛，不执行结算。命令仅允许超管私聊操作。
+
+`/contest help` 的配置示例可在 `.env` 中替换：
+
+```env
+ALGOQUEST_CONTEST_HELP_EXAMPLE="/contest name:蓝毛杯#0 times:YYYY/MM/DD,HH:MM duration:60 penalty:5 difficulty:[1,1,1,1,1] frozen:15"
+```
+
+### 赛程、题面和提交
+
+`/contest list` 按开始时间升序列出接下来的比赛，私聊和开启 `algo:enable` 的群均可查询，不提前泄露题号。
+
+比赛建立时、开赛前 1 天/1 小时/5 分钟向 Bot 加入的所有 `algo:enable` 群通知。在线时每 0.5 秒检查时间并触发，发送记录持久化；创建之前的提醒不补发，掉线错过超过一分钟的倒计时也不补发。群通知、PDF上传、组题和判题分开运行，PDF失败不阻塞封榜或滚榜。
+
+开赛时固定一次随机题目顺序，统一编号 `A`–`Z`、`a`–`z`（区分大小写），并再次私聊创建者发送正式题单。群里收到开赛通知，整合题面按清晰的A4宽度分页，长题优先在空白行换页，上传到群文件的 `contest` 子文件夹，显示文件名为“比赛名称.pdf”。部署时 Bot 与 SnowLuma 应能访问同一份本机PDF路径；桥接需要支持群文件列表、建文件夹和上传API。失败按下文的群发送配置重试并通知创建者，选手仍可私聊看题。
+
+```text
+/cur A
+/submit A 具体算法、构造和证明思路
+/rank C000001
+/ranklist C000001
+/rating
+```
+
+比赛命令在私聊中直接可用，不需先 `/init`，也不需提前报名。私聊收到一条有效提交即参赛，最终 0 AC 也纳入榜单和Rating；只看题、空提交、预报名不算参赛。保留 `/cur C000001 A`、`/submit C000001 A 思路` 以及旧的 `/contest problem/submit C000001 序号 ...` 兼容写法。`/rank`、`/ranklist` 的比赛榜必须指定 ID；不带参数的 `/rank` 仍是原练习榜。
+
+每条提交按服务端收到命令的时刻计时，截止时刻本身不接收，排队或渲染耗时不计入。支持引用自己的同场同题提交，最多20层、合并48000字符；他人/其他题/其他场的引用无效。同一人某题AC后，取消该题后续排队或在判的提交，不再调用AI、发判定或计WA；其他人和其他题不受影响。比赛判题比练习宽松，只私聊返回 `AC`、`未通过`、`暂未判定`，不给排队提示、错误位置、反例或题解。
+
+比赛期间在任意群发送有效的比赛 `/submit`，会 **@该用户提醒**；同一场累计第二次群内提交即DQ，跨群累计，重复上报的同一消息不重复计数。DQ用户移出该场榜单与Rating，禁止继续提交，其未完成判题也不阻塞其他人结算。普通聊天、无效题目标号、非比赛时间不作为作弊提交。
+
+管理员私聊 `/contest del C000001` 删除比赛（`delete` 也可以）：停止组题、判题、PDF和滚榜任务，清空提交正文，给启用algo的群发送取消通知；未结算的不再加分，已结算的Rating保留。删除后赛程和榜单不再显示这场比赛，原比赛名和时间段可以重新使用。取消通知与重试进度会保存，重启不会丢。
+
+同一Bot的上一场结束到下一场开始必须至少间隔30分钟，刚好30分钟允许。这里按正式答题时间检查；滚榜、结算是否能在间隔内完成由管理员安排，不自动推迟下场开赛。
+
+群文字通知和PDF分别计失败次数，默认失败后等30秒再试，连续3次失败就暂停该群的本场发送，并私聊创建者；其他群继续滚榜和结算。暂停不取消任何选手资格，也不会把未发送的消息标记为已送达。超管可私聊：
+
+```text
+/contest skip-group C000001 群号
+/contest resume-group C000001 群号
+```
+
+恢复后从当前进度继续，不补播已经滚过的内容；若已滚榜完成，会发送尚未收到的最终榜、原题和Rating，不再发送开始封榜提示。题目准备失败时改发失败通知并停止倒计时，重试成功后恢复提醒。
+
+`.env` 和 `.env.example` 中对应配置：
+
+```env
+CONTEST_GROUP_FAILURE_LIMIT=3
+CONTEST_GROUP_RETRY_SECONDS=30
+CONTEST_GROUP_API_TIMEOUT_SECONDS=10
+```
+
+### ACM榜、封榜和滚榜
+
+`frozen` 表示最后多少分钟封榜，不填默认15分钟（短于15分钟的比赛取自身时长），`frozen:0` 关闭。`/rank C000001`、`/ranklist C000001` 可在算法群或私聊查看同一份文字榜，不受练习榜的 `rank:self` 限制。
+
+排名按AC题数降序、总罚时升序，相同成绩共享名次。AC时间取从开赛起的整分钟数，题目罚时为首次AC分钟数加此前明确未通过次数乘 `penalty`。未AC的题罚时为0，失败100次与0次对Perf没有区别；榜单仍可显示尝试次数。接口故障/不确定不算WA；会影响首次AC或罚时的未决提交会阻止赛后揭晓与结算，可由超管结束后 `/contest rejudge C000001` 重判。
+
+封榜开始自动往各算法群发送冻结榜，截止线后的提交只显示 `?N`，不泄露AC/WA；封榜前收到、尚未判完的提交仍可更新其公开结果。符号 `+N/T` 表示T分钟AC、此前N次未通过，`-N` 表示N次未通过，`?N` 表示待判/待揭晓。
+
+结束并完成有效判题后，从当前可见榜尾逐步揭晓有隐藏提交的选手，每次揭晓该选手一道题，重新计算名次后再选下一位。每条滚榜至少间隔5秒，文字例如：
+
+```text
+蓝毛 50min 通过了A题（+2），名次 7→4。
+蓝毛 的B题 3 次未通过，名次 4→4。
+```
+
+进度、待发送正文和每群确认都持久化，重启可继续。全部滚完后解封，依次向各算法群发最终排名、所有原题号/链接，再原子结算Rating并私聊参赛者。未完成公开流程不加分，重复任务不重复结算。赛后清空原始提交正文和已完成公告正文，保留必要的成绩、引用ID、发布确认和审计信息。
+
+```env
+AQ_INITIAL_RATING=1500
+```
+
+新用户有初始分，单场涨跌严格零和且为整数；练习不参与个人Rating。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于零和比赛，留审计记录，不改已开始比赛的赛前Rating快照。
+
+## Contest / Duel Rating 计算核心
+
+计算逻辑在 `bot/services/rating.py`，由比赛服务调用，后续 Duel 也可复用；纯计算函数不读写用户数据，不恢复练习 `/submit` 的积分。
+
+**比赛名次与绝对 Performance 分开算。**
+
+- 名次先比通过数，多的在前；通过数相同，再比已通过题目的总罚时，少的在前。两者都相同就是同名次。
+- Perf 只看整套题的题目 rating 和通过/未通过。罚时不进入 Perf；未提交与交了 100 次但未通过完全一样。所有分配的题都要纳入题目列表，缺失结果按未通过处理。
+- 过难题可以得到更高 Perf，但 Perf 不改变比赛胜负。例如 4 道难题的 Perf 可以高于 5 道简单题，后者仍然在两两结算中获胜。
+- 题目 rating、Perf、赛前/赛后 Rating 和最终涨跌值均为整数。概率和未取整 delta 在内部保留浮点精度。
+
+Perf 使用 CF 风格的 400 分 logistic 刻度。题目难度为 `d[j]`，默认权重为 `w[j] = 1 + (d[j] - min(d)) / 400`。先计算通过题目的权重占比 `u`，再平滑为 `q = (u + 0.5/m) / (1 + 1/m)`，最后二分求使加权期望通过率等于 `q` 的能力值。全过和全没过也能得到有限结果。该估计只依赖题目和个人结果；混合题源时，调用方需要先把题目难度统一到同一刻度。
+
+每一对按名次确定胜者 `w`、负者 `l`。令 `L(x) = 1 / (1 + 10^(-x/400))`：
+
+```text
+perf_weight = 0.25 + 0.75 * L(Perf[w] - Perf[l])
+gain = K / (N - 1) * L(Rating[l] - Rating[w]) * perf_weight
+
+delta[w] += gain
+delta[l] -= gain
+```
+
+默认 `K=64`，所有人统一用赛前 Rating，同时结算。同名次不交换分数。胜者 Perf 越低于负者，倍率越小；默认倍率始终在 0.25 到 1 之间，平滑变化，不会反转胜负。每一对里高名次者得到非负分数、低名次者失去相同分数；每个人最后的净变化是所有对局的合计。
+
+原始 delta 数学上严格零和，最后用最大余数法统一转整数，最终仍严格满足 `sum(delta)=0`。舍入误差小于等于 1 分；余数相同按用户 ID 稳定分配，因此输入顺序不会改变结果，完全相同条件的用户可能因整数配平相差 1 分。连续性针对固定名次下、取整前的 Rating/Perf 响应；名次比较和最终整数舍入是离散步骤。微小变化可能舍入为 0。
+
+`N` 是本场正式参赛人数，已通过 `1/(N-1)` 控制两两叠加，默认不再加 `1/sqrt(N)`。取消资格、比赛作废由上层明确处理；不能因为用户零提交就把其当作全未通过以外的另一种结果。默认单场每人变化不超过 64 分，不设会破坏零和的 Rating 下限，也不设置不同用户使用不同 K。核心复杂度为 `O(N² + N*m*I)`、内存 `O(N+m)`，其中 `I<=100` 为二分次数。
+
+接口：
+
+```python
+from bot.services.rating import (
+    ContestProblem, Contestant, ProblemResult, rate_contest,
+)
+
+problems = [
+    ContestProblem("A", 1200),
+    ContestProblem("B", 1800),
+]
+players = [
+    Contestant("Alice", 1500, {
+        "A": ProblemResult(True, 600),
+        "B": ProblemResult(True, 1800),
+    }),
+    Contestant("Bob", 1500, {
+        "A": ProblemResult(True, 900),
+        "B": ProblemResult(False, 100000),  # 未通过罚时完全忽略
+    }),
+]
+updates = rate_contest(problems, players)
+# updates["Alice"].performance / .delta / .new_rating 均为 int
+# 两名选手直接复用同一接口，作为 Duel。
+```
+
+`estimate_performance` 单独估算 Perf；`standing_from_results` 单独汇总通过数和 AC 罚时；已有这三项时，可直接构造 `RatedPerformance` 调用 `calculate_rating_changes`。参数通过 `PerformanceConfig` 和 `EloConfig` 传入；初始 Rating、持久化和防止重复结算由 Contest 服务负责，Duel 可复用，必须与练习 `submissions/users.json` 分开保存。
+
+离线复现 20 人比赛，并检查 2/20/200 人规模、100 场连续比赛、排名与 Perf 相反以及未通过罚时无关性：
+
+```bash
+.venv/bin/python -m scripts.simulate_rating
+.venv/bin/python -m pytest -q tests/test_rating.py
+```
+
+模拟输入、20 人结果表及检查报告输出到 `data/simulations/rating/inputs.json`、`contest.csv` 和 `report.json`，不修改真实用户的统计。
+
 ## 本地运行手册
 
 ### 1. 先理解整体结构
@@ -588,7 +871,7 @@ SnowLuma 官方仓库：https://github.com/SnowLuma/SnowLuma
 
 ### 2. 准备 NoneBot2 的运行环境
 
-建议使用 Python 3.10 或更高版本。当前项目配置为 `>=3.10,<4.0`。题面 PNG 渲染依赖 Playwright Chromium，中文榜单和题面渲染依赖中文字体。
+要求 Python 3.11 或更高版本，推荐 Python 3.12。当前项目配置为 `>=3.11,<4.0`。题面 PNG 渲染依赖 Playwright Chromium，中文榜单和题面渲染依赖中文字体。
 
 #### 2.1 Ubuntu / Debian 基础依赖
 
@@ -599,6 +882,8 @@ sudo apt install -y \
   git curl ca-certificates build-essential \
   fontconfig
 ```
+
+Ubuntu 22.04 的系统 `python3` 是3.10；下面的 `python3` 必须先换成已安装的3.11+解释器（例如 `python3.12`），或直接使用上面的一键部署脚本自动检测。
 
 #### 2.2 Python 虚拟环境和项目依赖
 
@@ -956,6 +1241,35 @@ sudo sysctl --system
 
 安装过程按 **11 个步骤实时输出进度**，包括系统依赖、Python 环境、pip 安装、Chromium 下载、渲染检查、SnowLuma、托管配置和启动。默认完成后继续跟随 Bot 与 SnowLuma 日志，可直接看到题库下载、翻译、预热与 QQ 连接情况；按 `Ctrl+C` 结束看日志，后台托管仍会运行。安装日志另存到 `logs/deploy-*.log`。
 
+### Python版本与依赖检测
+
+最低要求 **Python 3.11**，推荐 **Python 3.12**。Bot托管统一通过 `scripts/run_bot.py` 启动：systemd或WinSW每次启动、异常自动重启前，都会检查运行环境、pip依赖、配置和无头Chromium；失败就停止本次启动，把缺失项写到托管日志。这个启动检查不下载资源、不调用AI，也不发QQ消息。修复后重启服务即可。
+
+脚本会先检查解释器版本、venv/ensurepip、SSL、SQLite，以及已有 `.venv` 是否属于所选Python；通过检查后才停止现有Bot服务。安装依赖后自动运行 `pip check` 和关键模块导入检查，再实际启动无头Chromium验证渲染环境。任一步失败都会停止部署并在当前步骤输出原因，不会带着缺失依赖启动Bot。
+
+Linux优先选择现有3.12解释器，再检查3.13、3.11及系统python3；没有合适解释器时，从已配置apt源尝试安装新版Python及对应venv包。Ubuntu 22.04的默认Python是3.10，若软件源也没有新版，需要先自行安装3.11+，再用 `--python /path/to/python3.12` 指定；脚本不会修改系统python3指向或添加第三方源。`--skip-system-deps` 仅跳过系统包安装，版本、Python依赖及浏览器检查照常执行。
+
+从旧Python迁移时，已有 `.venv` 不会混用新解释器。按提示显式重建：
+
+```bash
+bash deploy.sh --python /usr/bin/python3.12 --rebuild-venv
+```
+
+```powershell
+.\deploy.ps1 -PythonPath C:\Python312\python.exe -RebuildVenv
+```
+
+这两个命令只重建Python环境，保留 `.env` 和 `data/`。不需要清空业务数据，勿为升级Python添加 `--reset-data` / `-ResetData`。
+
+也可手动检查当前环境（不会启动Bot、调用AI或发送QQ消息）：
+
+```bash
+.venv/bin/python scripts/deploy_support.py runtime-check --venv .venv
+.venv/bin/python scripts/deploy_support.py dependency-check
+```
+
+Windows将命令中的 `.venv/bin/python` 替换为 `.\.venv\Scripts\python.exe`。这两项检查不发网络请求；Chromium和MathJax检查仍在后续部署步骤执行。
+
 ### SnowLuma 下载源与首次登录
 
 先尝试 `https://github.com/SnowLuma/SnowLuma`，不可用时自动切换到指定备用源：
@@ -982,7 +1296,7 @@ ssh -L 5099:127.0.0.1:5099 ubuntu@服务器IP
 
 保持隧道连接，再打开上面的本机链接。已有 `config/webui.json` 的端口配置会用于生成链接；也可通过 `--webui-port` / `-WebUiPort` 指定显示端口，最终以 SnowLuma 启动日志为准。SSH 非 22 端口时在命令中补上 `-p 端口`。脚本不会自动向公网开放 WebUI。
 
-### Linux：Ubuntu 22.04+ / Debian 12+ 与 systemd
+### Linux：Ubuntu 24.04+ / Debian 12+ 与 systemd（22.04需另装新版Python）
 
 在准备运行 QQ 的普通用户下，将代码放到该用户可访问的位置，填写 `.env` 后运行：
 
@@ -1027,7 +1341,7 @@ cd D:\AlgoQuest
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy.ps1
 ```
 
-脚本优先使用现有 64 位 Python 3.10+；缺少 Python 时通过 winget 安装 Python 3.12。无 winget 的 Windows Server 需先安装 64 位 Python，或通过 `-PythonPath C:\Python312\python.exe` 指定已有解释器。
+脚本优先使用现有 64 位 Python 3.11+（优先3.12）；缺少兼容版本时通过 winget 安装 Python 3.12。无 winget 的 Windows Server 需先安装 64 位 Python，或通过 `-PythonPath C:\Python312\python.exe` 指定已有解释器。
 
 Bot 使用 **WinSW Windows 服务**托管，服务名默认 `algoquest`，自动启动并在异常时重启。WinSW 2.12.0 从官方 GitHub Release 下载到 `.service/`，默认按 LocalSystem 运行；Chromium 固定安装在项目 `.playwright-browsers/`，避免交互用户与服务账户使用不同的浏览器缓存。
 
@@ -1081,7 +1395,7 @@ bash deploy.sh --uninstall
 ### 数据实际保存位置
 
 - 当前 Bot 业务数据集中在 `ALGOQUEST_DATA_DIR`，默认项目 `data/`：包括榜单、群配置、私聊授权、黑名单、表情绑定、收藏数据库、题库、题面/题解/配图与 MathJax 缓存。
-- `.env` 保存个人设置、API Key、Cookie；`source/` 保存个人 `/ping` 图片，两者独立于 `data/`。
+- `.env` 保存个人设置、API Key、Cookie；`source/` 保存个人 `/ping` 图片；`.private/` 保存独立 Codex 授权、代理节点与程序，它们都独立于 `data/`。
 - SnowLuma/QQ 的登录状态、消息数据库、配置在各自安装/用户目录；清空 Bot 的 `data/` 不会注销 QQ 或清空它们。
 - `.venv/`、`.playwright-browsers/`、`.service/` 属于安装文件；`logs/` 与系统 journal、`__pycache__/`、`.pytest_cache/` 等也在 `data/` 之外。
 - 旧版本可能遗留根目录 `guild1.db`、`guild1.db-wal`、`guild1.db-shm`；当前代码不读取这些文件，本次本地清理已移除它们。
@@ -1094,8 +1408,8 @@ bash deploy.sh --uninstall
 
 建议准备：
 
-- Linux 服务器，推荐 Ubuntu 22.04/24.04 或 Debian 12。
-- Python 3.10+。
+- Linux 服务器，推荐 Ubuntu 24.04+ 或 Debian 12+；Ubuntu 22.04 需额外准备 Python 3.11+。
+- Python 3.11+，推荐 3.12。
 - 可长期运行 SnowLuma 的环境。
 - 一个专门运行机器人的普通用户，不建议直接使用 `root` 长期运行。
 
@@ -1231,7 +1545,7 @@ scp -r AlgoQuest user@server:/opt/AlgoQuest
 
 ```bash
 rsync -az --delete \
-  --exclude '.venv/' --exclude '.env' --exclude 'data/' --exclude '__pycache__/' \
+  --exclude '.venv/' --exclude '.env' --exclude '.private/' --exclude 'data/' --exclude '__pycache__/' \
   ./ user@server:/opt/AlgoQuest/
 ```
 

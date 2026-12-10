@@ -5,7 +5,7 @@ project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 cd -- "$project_root"
 service_name=algoquest
 service_user="${SUDO_USER:-$(id -un)}"
-python_command=python3
+python_command=""
 follow_logs=true
 start_service=true
 skip_system_deps=false
@@ -26,7 +26,7 @@ usage() {
     cat <<'HELP'
 Usage: bash deploy.sh [options]
   --user USER          Service owner (default: invoking user, or SUDO_USER)
-  --python PATH        Python 3.10+ command (default: python3)
+  --python PATH        Python 3.11+ command (default: auto; prefer 3.12)
   --service NAME       systemd service name (default: algoquest)
   --reset-data         Erase project/data after stopping the service
   --rebuild-venv       Erase and recreate this checkout's .venv
@@ -79,13 +79,13 @@ if $uninstall && { $reset_data || $rebuild_venv; }; then
     echo '--uninstall removes the service only; do not combine it with data/environment resets.' >&2; exit 2
 fi
 if $plan; then
-    printf 'Project: %s\nService: %s.service\nService user: %s\nPython: %s\n' "$project_root" "$service_name" "$service_user" "$python_command"
+    printf 'Project: %s\nService: %s.service\nService user: %s\nPython: %s\n' "$project_root" "$service_name" "$service_user" "${python_command:-auto (3.11+, prefer 3.12)}"
     printf 'uninstall=%s reset_data=%s rebuild_venv=%s start=%s follow_logs=%s\n' "$uninstall" "$reset_data" "$rebuild_venv" "$start_service" "$follow_logs"
     printf 'SnowLuma: bot_only=%s directory=%s service=%s\n' "$bot_only" "$snowluma_directory" "$snowluma_service"
     echo 'Plan only: no files, services, packages or data changed.'
     exit 0
 fi
-[[ -f main.py && -f pyproject.toml && -f scripts/deploy_support.py && -f .env.example ]] || { echo 'Run the installer from a complete AlgoQuest checkout.' >&2; exit 1; }
+[[ -f main.py && -f pyproject.toml && -f scripts/deploy_support.py && -f scripts/run_bot.py && -f .env.example ]] || { echo 'Run the installer from a complete AlgoQuest checkout.' >&2; exit 1; }
 [[ "$(uname -s)" == Linux && -d /run/systemd/system ]] || { echo 'A Linux host with running systemd is required.' >&2; exit 1; }
 id "$service_user" >/dev/null 2>&1 || { echo "Service user does not exist: $service_user" >&2; exit 1; }
 as_root() { if ((EUID == 0)); then "$@"; else sudo "$@"; fi; }
@@ -102,14 +102,15 @@ step() { step_number=$((step_number + 1)); printf '\n[%s] [%d/11] %s\n' "$(date 
 trap 'code=$?; printf "\nDeployment failed at step %s (exit %s). Log: %s\n" "$step_number" "$code" "$deployment_log" >&2; exit "$code"' ERR
 unit="$service_name.service"
 unit_path="/etc/systemd/system/$unit"
+existing_bot_service=false
 if as_root systemctl cat "$unit" >/dev/null 2>&1; then
     # Prevent a mistyped service name from stopping an unrelated application.
     existing="$(as_root systemctl show "$unit" -p WorkingDirectory --value)"
     [[ "$existing" == "$project_root" ]] || { echo "Existing $unit belongs to a different project path; refusing to replace it." >&2; exit 1; }
-    echo "Stopping existing $unit before changing dependencies..."
-    as_root systemctl stop "$unit"
+    existing_bot_service=true
 fi
 if $uninstall; then
+    if $existing_bot_service; then as_root systemctl stop "$unit"; fi
     as_root systemctl disable "$unit" || true
     if [[ -f "$unit_path" ]]; then as_root rm -- "$unit_path"; fi
     as_root systemctl daemon-reload
@@ -130,11 +131,41 @@ if ! $skip_system_deps; then
     as_root apt-get update
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv python3-pip ca-certificates curl build-essential fontconfig fonts-noto-cjk fonts-dejavu-core
 else echo 'OS package installation skipped.'; fi
-command -v "$python_command" >/dev/null || { echo "Python not found: $python_command" >&2; exit 1; }
-"$python_command" -c 'import sys; assert (3,10) <= sys.version_info < (4,0), "Python 3.10+ is required"; print("Python:", sys.version.split()[0])'
+python_supported() {
+    command -v "$1" >/dev/null 2>&1 && "$1" -c 'import sys; sys.exit(0 if (3,11) <= sys.version_info < (4,0) else 1)' >/dev/null 2>&1
+}
+if [[ -z "$python_command" ]]; then
+    for candidate in python3.12 python3.13 python3.11 python3; do
+        if python_supported "$candidate"; then python_command="$candidate"; break; fi
+    done
+    if [[ -z "$python_command" ]] && ! $skip_system_deps; then
+        for candidate in python3.12 python3.13 python3.11; do
+            if apt-cache show "$candidate" >/dev/null 2>&1; then
+                as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$candidate" "$candidate-venv"
+                if python_supported "$candidate"; then python_command="$candidate"; break; fi
+            fi
+        done
+    fi
+fi
+if [[ -z "$python_command" ]] || ! python_supported "$python_command"; then
+    echo 'Python 3.11+ is required (3.12 recommended). Install it and its matching venv package, then rerun with --python /path/to/python3.12.' >&2
+    echo 'Ubuntu 22.04 defaults to Python 3.10; supply a newer interpreter or use Ubuntu 24.04+/Debian 12+. Existing bot service has not been stopped.' >&2
+    exit 1
+fi
+if ! $skip_system_deps && ! "$python_command" -c 'import venv,ensurepip' >/dev/null 2>&1; then
+    venv_package="$("$python_command" -c 'import sys; print("python%d.%d-venv" % sys.version_info[:2])')"
+    if apt-cache show "$venv_package" >/dev/null 2>&1; then as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$venv_package"; fi
+fi
+runtime_args=(scripts/deploy_support.py runtime-check)
+if ! $rebuild_venv; then runtime_args+=(--venv "$project_root/.venv"); fi
+"$python_command" "${runtime_args[@]}"
 
 step 'Prepare the service-owned Python virtual environment'
 [[ ! -L .venv && ! -L .playwright-browsers ]] || { echo 'Refusing redirected .venv/browser directories.' >&2; exit 1; }
+if $existing_bot_service; then
+    echo "Stopping existing $unit after Python/environment preflight passed..."
+    as_root systemctl stop "$unit"
+fi
 if $rebuild_venv; then "$python_command" scripts/deploy_support.py reset-venv; fi
 service_group="$(id -gn "$service_user")"
 as_root chown "$service_user:$service_group" "$project_root"
@@ -149,6 +180,7 @@ python_bin="$project_root/.venv/bin/python"
 step 'Install/upgrade project dependencies (live pip output)'
 as_user "$python_bin" -m pip install --upgrade pip
 as_user "$python_bin" -m pip install -e "$project_root"
+as_user "$python_bin" scripts/deploy_support.py dependency-check
 
 step 'Validate .env without printing keys or cookies'
 if [[ -f .env ]]; then as_root chown "$service_user:$service_group" .env; as_root chmod 600 .env; fi

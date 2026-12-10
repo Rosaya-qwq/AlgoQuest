@@ -52,6 +52,11 @@ def get_group_config(group_id: str | int | None) -> GroupConfig:
     return _normalize_group_config(raw)
 
 
+def algo_group_ids() -> list[str]:
+    return sorted((gid for gid,raw in _load_group_configs().items()
+                   if str(gid).isdecimal() and int(gid)>0 and _normalize_group_config(raw).algo_enabled),key=int)
+
+
 def group_config_exists(group_id: str | int | None) -> bool:
     if group_id is None:
         return False

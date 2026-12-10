@@ -36,7 +36,7 @@ def test_group_help_respects_feature_flags() -> None:
     assert "/emoji <表情或ID>" not in disabled
     assert "/giveup <cf|at> <难度>" in algo
     assert "/star [+-] [题号]" in algo
-    assert "3 名群成员" in algo
-    assert "/rank - 查看全体排行榜卡片" in algo
+    assert "凑齐 3 人" in algo
+    assert "/rank - 看所有人的排名" in algo
     assert "/emoji <表情或ID>" in emoji
     assert "/emoji <名称>" in emoji

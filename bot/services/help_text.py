@@ -4,19 +4,19 @@ from bot.services.group_config import GroupConfig
 from bot.services.branding import app_name
 
 
-ADMIN_HELP_TEXT = """/giveup <cf|at> <难度> - 立即放弃当前题，揭示原题与简要题解，并刷新下一题
-/rank - 查看全体成员排行榜，群管理也可用
-/pass <cf|at> <难度> - 管理员回复用户提交消息，强制当前题通过并按 /submit 通过计分
-/add <uid> - 将用户加入黑名单
-/remove <uid> - 将用户移出黑名单
-/del <uid> - 超级管理员删除某个用户的榜单数据
-/init <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable> - 超管或 Bot 自身账号修改当前群/私聊配置，可只指定部分项
-/init algo:enable - 只开启当前群/私聊算法功能，其他设置保持原值
-/config - 查看当前会话配置，超管或 Bot 自身账号可修改
-/star [+-] [题号] - 个人收藏题单；省略参数查询，引用题解可收藏或移除
-/emoji <表情或ID> - 超级管理员给本条消息或被引用消息贴同款 QQ 表情；单独发送单个 Unicode/QQ 表情也会自动触发
-/emoji <名称> - 引用单张图片或表情包，修改 QQ 预览文字并重发
-/emoji <表情>=<ID> / <表情>!=<ID> - 超级管理员绑定或删除 Unicode 表情对应的贴表情 ID，未绑定时会尝试十进制码点并成功后自动绑定"""
+ADMIN_HELP_TEXT = """/set rating <uid> <整数> - 超管设置用户AQ Rating\n/contest help - 私聊建赛、修改题单和删除比赛\n/giveup <cf|at> <难度> - 直接放弃这题，发题解，再换一道
+/rank - 看所有人的排名，群管理也能用
+/pass <cf|at> <难度> - 管理员引用用户提交，直接判过并记录解题数
+/add <uid> - 拉黑这个用户
+/remove <uid> - 解除拉黑
+/del <uid> - 超管删除这个用户的榜单记录
+/init <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable> - 超管或 Bot 自己改这里的配置，只填要改的项就行
+/init algo:enable - 开启这里的算法功能，其他配置不动
+/config - 看这里的配置
+/star [+-] [题号] - 看自己的收藏，也可以引用题解收藏或取消收藏
+/emoji <表情或ID> - 给消息贴 QQ 表情，有引用就贴引用的那条；单发一个表情也会跟贴
+/emoji <名称> - 引用一张图或表情包，改预览名字再发出来
+/emoji <表情>=<ID> / <表情>!=<ID> - 超管绑定或删除表情对应的 QQ 回应 ID"""
 
 
 def admin_help_text() -> str:
@@ -24,22 +24,26 @@ def admin_help_text() -> str:
 
 
 def group_help_text(config: GroupConfig, *, private: bool = False) -> str:
-    lines = [app_name(), "/ping - 检查机器人是否在线", "/help - 查看当前指令"]
+    lines = [app_name(), "/ping - 看看我在不在", "/help - 看现在能用的命令"]
     if config.algo_enabled:
         if private:
-            giveup_help = "/giveup <cf|at> <难度> - 放弃当前题并刷新" if config.giveup_count == 1 else f"/giveup <cf|at> <难度> - 投票放弃当前题，{config.giveup_count} 人同意后刷新"
+            giveup_help = "/giveup <cf|at> <难度> - 放弃这题，换下一题" if config.giveup_count == 1 else f"/giveup <cf|at> <难度> - 投票放弃这题，凑齐 {config.giveup_count} 人就换题"
         else:
-            giveup_help = f"/giveup <cf|at> <难度> - 投票放弃当前题，{config.giveup_count} 名群成员同意后刷新"
+            giveup_help = f"/giveup <cf|at> <难度> - 投票放弃这题，凑齐 {config.giveup_count} 人就换题"
         lines.extend(
             [
-                "/cur <cf|at> <难度> - 重新发送当前题面",
-                "/submit <cf|at> <难度> <题解描述> - 提交题解描述并由 AI 评审",
-                "/star [+-] [题号] - 查看个人收藏，或添加/移除 CF、AT 题目；支持引用题解",
+                "/contest list - 看接下来按时间排序的比赛",
+                "/cur A / /submit A 思路 - 当前比赛私聊看题、交题；字母区分大小写",
+                "/rank <比赛ID> / /ranklist <比赛ID> - 看比赛ACM榜",
+                "/rating - 看自己的AQ Rating及CF/AT题目刻度对照",
+                "/cur <cf|at> <难度> - 再看一下这题",
+                "/submit <cf|at> <难度> <思路> - 交思路；补充时可以引用自己的同题提交，支持链式引用",
+                "/star [+-] [题号] - 看收藏、收藏或取消收藏 CF/AT 题目，也可以引用题解",
                 giveup_help,
-                "/rank - 查看自己的解题排行榜卡片" if config.rank_mode == "self" else "/rank - 查看全体排行榜卡片",
+                "/rank - 看自己的解题记录" if config.rank_mode == "self" else "/rank - 看所有人的排名",
             ]
         )
     if config.emoji_enabled:
-        lines.append("/emoji <表情或ID> - 给消息贴同款 QQ 表情")
-        lines.append("/emoji <名称> - 引用单张图片或表情包，修改预览文字并重发")
+        lines.append("/emoji <表情或ID> - 给消息贴 QQ 表情")
+        lines.append("/emoji <名称> - 引用一张图或表情包，改预览名字再发出来")
     return "\n".join(lines)

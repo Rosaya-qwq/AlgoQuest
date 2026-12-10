@@ -7,6 +7,7 @@ from nonebot import on_command
 from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent, Message, MessageSegment
 from nonebot.log import logger
 from nonebot.plugin import PluginMetadata
+from nonebot.params import CommandArg
 
 from bot.services.group_config import algo_enabled_for_event, rank_mode_for_event
 from bot.services.permissions import get_event_user_id, is_group_admin, is_superuser
@@ -21,11 +22,15 @@ __plugin_meta__ = PluginMetadata(
 )
 
 
-rank_cmd = on_command("rank", aliases={"排行榜", "排名"}, priority=5, block=True)
+rank_cmd = on_command("rank", aliases={"ranklist", "排行榜", "排名"}, priority=5, block=True)
 
 
 @rank_cmd.handle()
-async def handle_rank(bot: Bot, event: Event) -> None:
+async def handle_rank(bot: Bot, event: Event, args: Message = CommandArg()) -> None:
+    if isinstance(args,Message) and args.extract_plain_text().strip():
+        from bot.plugins.contest import try_rank
+        if await try_rank(bot,event,args.extract_plain_text().strip()):
+            await rank_cmd.finish()
     superuser = is_superuser(event)
     if not superuser and not algo_enabled_for_event(event):
         await rank_cmd.finish()
@@ -39,12 +44,12 @@ async def handle_rank(bot: Bot, event: Event) -> None:
         else:
             user_id = get_event_user_id(event)
             if user_id is None:
-                await rank_cmd.finish("无法识别用户。")
+                await rank_cmd.finish("没读到你的账号，重新发一下试试。")
             user_names = {user_id: await _resolve_user_name(bot, event, user_id)}
             image_path = await render_user_rank_image(user_id, user_names=user_names)
-    except Exception as exc:
+    except Exception:
         logger.exception("Failed to render ranklist")
-        await rank_cmd.finish(f"排行榜生成失败：{exc}")
+        await rank_cmd.finish("排行榜没画出来，稍后再试一下。")
 
     await bot.send(event, Message(MessageSegment.image(Path(image_path).resolve().as_uri())))
     await rank_cmd.finish()

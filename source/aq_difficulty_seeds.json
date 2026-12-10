@@ -1,0 +1,160 @@
+{
+  "version": "aq-initial-1",
+  "kind": "content_assessed_prior_not_observed_statistics",
+  "scale": {
+    "player_initial": 1500,
+    "logistic_scale": 400,
+    "bands": [
+      0,
+      1000,
+      1500,
+      2100,
+      2700
+    ]
+  },
+  "sources": [
+    "https://github.com/kenkoooo/AtCoderProblems/blob/main/doc/faq_en.md",
+    "https://pepsin-amylase.hatenablog.com/entry/atcoder-problems-difficulty"
+  ],
+  "notes": "初始值来自本项目题目内容审阅；不是CF/AT换算值，也不是已有AQ用户的实测值。高难题初值不代表已独立完整求解。题目难度可由后续本站赛前Rating与最终AC结果校准。",
+  "problems": [
+    {
+      "source": "cf",
+      "key": "1A",
+      "rating": 650,
+      "reason": "直接向上取整，二维覆盖的简单乘法。"
+    },
+    {
+      "source": "cf",
+      "key": "1303A",
+      "rating": 700,
+      "reason": "找到首尾两个1，统计中间的0；只需一次扫描。"
+    },
+    {
+      "source": "cf",
+      "key": "1834A",
+      "rating": 850,
+      "reason": "负数数量与奇偶性的两个简单约束。"
+    },
+    {
+      "source": "at",
+      "key": "arc017_1",
+      "rating": 800,
+      "reason": "试除到平方根判素数，基础实现。"
+    },
+    {
+      "source": "at",
+      "key": "arc001_2",
+      "rating": 950,
+      "reason": "有限步长加减，枚举或最短路即可。"
+    },
+    {
+      "source": "at",
+      "key": "arc126_a",
+      "rating": 1200,
+      "reason": "少量组合的贪心优先级，需要简短交换理由。"
+    },
+    {
+      "source": "at",
+      "key": "arc072_a",
+      "rating": 1350,
+      "reason": "枚举初始符号，前缀和贪心调整到正负1。"
+    },
+    {
+      "source": "cf",
+      "key": "1730B",
+      "rating": 1400,
+      "reason": "把绝对值拆成两条直线，再取交点。"
+    },
+    {
+      "source": "cf",
+      "key": "148C",
+      "rating": 1450,
+      "reason": "满足两类最大值条件的递增构造及上界控制。"
+    },
+    {
+      "source": "at",
+      "key": "arc194_a",
+      "rating": 1550,
+      "reason": "删除匹配的奇偶结构，双状态线性DP。"
+    },
+    {
+      "source": "cf",
+      "key": "1678B2",
+      "rating": 1650,
+      "reason": "相邻成对处理，最少修改后再合并强制段。"
+    },
+    {
+      "source": "at",
+      "key": "agc013_b",
+      "rating": 1650,
+      "reason": "两端延长极大简单路径，证明端点无法继续扩展。"
+    },
+    {
+      "source": "at",
+      "key": "abc131_f",
+      "rating": 1850,
+      "reason": "坐标二分图连通块，证明补点后形成完全二分图。"
+    },
+    {
+      "source": "cf",
+      "key": "54C",
+      "rating": 1950,
+      "reason": "统计首位数字区间概率，再做独立事件计数DP。"
+    },
+    {
+      "source": "at",
+      "key": "arc123_c",
+      "rating": 2200,
+      "reason": "十进制拆分与进位可行性，需额外的数位状态分析。"
+    },
+    {
+      "source": "cf",
+      "key": "513D1",
+      "rating": 2300,
+      "reason": "前序区间分治约束与左右子树划分。"
+    },
+    {
+      "source": "cf",
+      "key": "2219D",
+      "rating": 2500,
+      "reason": "树上路径MEX的局部修改影响，需要较深的结构分析。"
+    },
+    {
+      "source": "at",
+      "key": "agc027_b",
+      "rating": 2600,
+      "reason": "搬运分组交换性质，代价分解与整除分组优化。"
+    },
+    {
+      "source": "at",
+      "key": "abc397_g",
+      "rating": 2850,
+      "reason": "最短路势能与约束优化，涉及较复杂的对偶建模。"
+    },
+    {
+      "source": "at",
+      "key": "agc023_f",
+      "rating": 2900,
+      "reason": "树上前驱约束、二元逆序，分块密度贪心及合并证明。"
+    },
+    {
+      "source": "cf",
+      "key": "468D",
+      "rating": 3150,
+      "reason": "树距离最优匹配并满足字典序，重心结构与精细构造。"
+    },
+    {
+      "source": "cf",
+      "key": "1852F",
+      "rating": 3400,
+      "reason": "时空可达匹配的动态维护，需复杂的数据结构与证明。"
+    },
+    {
+      "source": "at",
+      "key": "agc058_e",
+      "rating": 3400,
+      "reason": "排列距离及字典序最优的全局刻画，证明和线性算法都困难。"
+    }
+  ]
+}

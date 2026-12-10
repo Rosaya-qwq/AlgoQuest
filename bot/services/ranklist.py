@@ -209,20 +209,13 @@ def _draw_rank_row(
         image.paste(avatar, (avatar_x, avatar_y), avatar)
 
     user_id = entry["user_id"]
-    rating = float(entry["rating"])
     total_solved = int(entry["total_solved"])
     display_name = _fit_text(draw, user_name, font_name, 260)
     _draw_text(draw, (avatar_x + 92, y + 19), display_name, font_name, TEXT)
     draw.text((avatar_x + 92, y + 50), f"uid {user_id}", font=font_small, fill=MUTED)
-    ratings = entry.get("ratings") or {}
-    cf_rating = float(ratings.get("cf", rating))
-    at_rating = float(ratings.get("at", 0.0))
     draw.text(
-        (avatar_x + 92, y + 72),
-        f"CF {cf_rating:.2f} · AT {at_rating:.2f} · "
-        f"Solved {total_solved}",
-        font=font_body,
-        fill=MUTED,
+        (avatar_x + 92, y + 72), f"Solved {total_solved}",
+        font=font_body, fill=MUTED,
     )
 
     badge_x = WIDTH - MARGIN - 430
@@ -292,7 +285,7 @@ def _ranklist_empty_text() -> str:
 
 
 def _ranklist_footer() -> str:
-    return env_text("ALGOQUEST_RANKLIST_FOOTER", "Same solved vector shares rank; rating is shown as reference only.")
+    return env_text("ALGOQUEST_RANKLIST_FOOTER", "Same solved vector shares rank.")
 
 
 def _user_rank_title(user_name: str, user_id: str) -> str:

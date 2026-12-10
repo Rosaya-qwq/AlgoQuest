@@ -83,6 +83,7 @@ def test_solution_image_retries_missing_assets_and_reuses_complete_render(monkey
 
     asyncio.run(run())
     assert len(rendered) == 2
+    assert all("rating" not in html.lower() for html in rendered)
     assert "配图暂不可用" in rendered[0]
     assert rendered[1].count('<img src="data:image/png;base64,') == 2
     assert '<img src="https://' not in rendered[1]

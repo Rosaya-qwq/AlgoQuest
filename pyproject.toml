@@ -7,7 +7,7 @@ name = "algoquest"
 version = "0.1.0"
 description = "A QQ bot for algorithm contest quests and AI-assisted judging."
 readme = "README.md"
-requires-python = ">=3.10,<4.0"
+requires-python = ">=3.11,<4.0"
 dependencies = [
     "nonebot2[fastapi]>=2.4.0,<3.0.0",
     "nonebot-adapter-onebot>=2.4.0,<3.0.0",
@@ -28,6 +28,7 @@ include = ["bot*"]
 [tool.nonebot]
 plugins = [
     "bot.plugins.session_admin",
+    "bot.plugins.contest",
     "bot.plugins.basic",
     "bot.plugins.problem_random",
     "bot.plugins.submission",
