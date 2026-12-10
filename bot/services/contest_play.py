@@ -316,7 +316,7 @@ def prune_public_messages(cid: int):
 def account_rating(bot_id: str,user_id: str) -> int:
     with connection() as db:
         row=db.execute("SELECT rating FROM contest_accounts WHERE bot_id=? AND user_id=?",(str(bot_id),str(user_id))).fetchone()
-        return row["rating"] if row else initial_rating()
+        return row["rating"] if row else initial_rating(bot_id,db=db)
 
 
 def account_ratings(bot_id: str) -> dict[str,int]:
@@ -369,7 +369,7 @@ def set_account_rating(bot_id: str,user_id: str,value: int,*,actor_id: str):
         raise ContestError("uid 要有效，Rating 填 -1000000 到 1000000 之间的整数。")
     with connection() as db:
         old=db.execute("SELECT rating FROM contest_accounts WHERE bot_id=? AND user_id=?",(str(bot_id),str(user_id))).fetchone()
-        before=old["rating"] if old else initial_rating()
+        before=old["rating"] if old else initial_rating(bot_id,db=db)
         db.execute("INSERT OR REPLACE INTO contest_accounts VALUES(?,?,?)",(str(bot_id),str(user_id),value))
         db.execute("CREATE TABLE IF NOT EXISTS contest_rating_adjustments(bot_id TEXT,user_id TEXT,actor_id TEXT,before_rating INTEGER,after_rating INTEGER,created_at INTEGER)")
         db.execute("INSERT INTO contest_rating_adjustments VALUES(?,?,?,?,?,?)",(str(bot_id),str(user_id),str(actor_id),before,value,int(time.time())))
@@ -377,7 +377,7 @@ def set_account_rating(bot_id: str,user_id: str,value: int,*,actor_id: str):
 
 
 def reset_account_ratings(bot_id: str,value: int,*,actor_id: str) -> int:
-    """Reset known users atomically; preserve settlements and start snapshots."""
+    """Set all current accounts and the persistent default for future users."""
     if type(value) is not int or abs(value)>1000000:
         raise ContestError("Rating 填 -1000000 到 1000000 之间的整数。")
     from bot.services.submission import _load_stats
@@ -388,7 +388,9 @@ def reset_account_ratings(bot_id: str,value: int,*,actor_id: str) -> int:
         db.execute("CREATE TABLE IF NOT EXISTS contest_rating_adjustments(bot_id TEXT,user_id TEXT,actor_id TEXT,before_rating INTEGER,after_rating INTEGER,created_at INTEGER)")
         for uid in sorted(users):
             old=db.execute("SELECT rating FROM contest_accounts WHERE bot_id=? AND user_id=?",(str(bot_id),uid)).fetchone()
-            before=old["rating"] if old else initial_rating()
+            before=old["rating"] if old else initial_rating(bot_id,db=db)
             db.execute("INSERT OR REPLACE INTO contest_accounts VALUES(?,?,?)",(str(bot_id),uid,value))
             db.execute("INSERT INTO contest_rating_adjustments VALUES(?,?,?,?,?,?)",(str(bot_id),uid,str(actor_id),before,value,int(time.time())))
+        db.execute("INSERT OR REPLACE INTO contest_rating_defaults VALUES(?,?,?,?)",(str(bot_id),value,str(actor_id),int(time.time())))
+        db.execute("UPDATE contests SET initial_rating=? WHERE bot_id=? AND start_at>? AND status IN ('preparing','scheduled','failed')",(value,str(bot_id),int(time.time())))
     return len(users)

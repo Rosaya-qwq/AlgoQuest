@@ -38,6 +38,22 @@ def test_rank_row_displays_integer_aq_rating_and_practice_counts(monkeypatch):
     assert "AQ Rating" in ranklist._ranklist_footer()
 
 
+def test_rating_rank_is_combined_with_smaller_rank_and_equal_width_labels(monkeypatch):
+    from unittest.mock import Mock
+    image=Image.new('RGB',(800,100),'white')
+    draw=ImageDraw.Draw(image)
+    captured=Mock()
+    monkeypatch.setattr(ranklist,'_draw_text',captured)
+    ranklist._draw_rating_rank(draw,(20,20),500,3,ranklist._load_font(50),ranklist._load_font(23))
+    calls=captured.call_args_list
+    assert [call.args[2] for call in calls]==['500','#3']
+    assert calls[1].args[3].size<calls[0].args[3].size
+    assert calls[1].args[1][0]>calls[0].args[1][0]
+    labels=[ranklist._difficulty_label(key) for key in ranklist.RANK_DIFFICULTY_ORDER]
+    assert labels==['IMP','HRD','MID','ESY','CHK']
+    assert {len(label) for label in labels}=={3}
+
+
 import asyncio
 import importlib
 from types import SimpleNamespace
@@ -100,7 +116,7 @@ def test_initial_rating_configuration_only_affects_unrated_practice_users(aq_boa
     assert ranklist.get_rank_entry_for_user("10001", bot_id="10000")["aq_rating"] == 1600
     assert play.account_ratings("10000")["10001"] == 1600
     monkeypatch.setenv("AQ_INITIAL_RATING", "1500.5")
-    assert ranklist.get_rank_entry_for_user("10002", bot_id="10000")["aq_rating"] == 1500
+    assert ranklist.get_rank_entry_for_user("10002", bot_id="10000")["aq_rating"] == 500
 
 
 def test_vector_tiebreak_uses_numeric_counts_in_each_difficulty(aq_board):

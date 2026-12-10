@@ -45,8 +45,8 @@
 
 - 最新用户规则（2026-12-10）：个人Rating改为CF式评级，不再强制零和。rating.py保留绝对Perf（只看题目难度/二元AC）与校验/包装；cf_rating.py按赛前Rating算seed，以实际名次与seed几何均值反求目标分，折半并进行CF式抗通胀修正。参考https://codeforces.com/blog/entry/20762；Rating、Perf、最终delta均整数，中间使用浮点，不再使用旧两两K/(N-1)转移与Perf倍率。
 - 排名比较通过数降序、总罚时升序、最后一次首次AC的收件时刻升序，三项同则并列；未AC题的时间/失败次数不影响Perf。封榜的隐藏成绩和最后AC时刻不能进入公开榜。
-- 普通rank由ranklist.py聚合练习过题计数与当前Bot的contest_accounts：AQ Rating降序，接着IMP/H/M/E/CI向量降序；默认初始1500。练习users.json不存Rating，看榜不创建账户；排除Bot自身，不串其他Bot账户。
-- /set rating UID integer改分；/set rating all [integer]统一重置所有已知练习/评级用户，省略值使用初始分，原子操作并留审计记录，不更改已开始比赛的快照。已结算比赛删除不回滚分数。
+- 普通rank由ranklist.py聚合练习过题计数与当前Bot的contest_accounts：AQ Rating降序，接着IMP/H/M/E/CI向量降序；默认初始500。练习users.json不存Rating，看榜不创建账户；排除Bot自身，不串其他Bot账户。
+- /set rating UID integer改分；/set rating all [integer]统一重置所有已知练习/评级用户，省略值使用当前默认分，同时持久更新contest_rating_defaults与未开始场次默认分，原子操作并留审计记录，不更改已开始比赛的快照。已结算比赛删除不回滚分数。
 - rank:self为大头像、用户名、AQ分数、名次、总通过数及五档数量的信息卡；rating_colors.py按AQ五档为分数着色。user_names.py只使用QQ用户名（get_stranger_info.nickname / sender.nickname），不使用群名片；10min缓存保存于data/users/names.sqlite3。提交时同步记录事件用户名，不为查名字阻塞收件/判题顺序。
 - 测试test_rating.py、test_contest_v2.py与完整pytest；scripts.simulate_rating跑20人、2/20/200人和100场离线模拟，不能写真实玩家数据或调用真实QQ/AI。
 

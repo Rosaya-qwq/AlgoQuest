@@ -168,7 +168,7 @@ ALGOQUEST_RANKLIST_FOOTER="Same AQ Rating and solved vector share rank."
 ALGOQUEST_USER_RANK_TITLE="{user_name}'s {app_name} Card"
 ```
 
-排行榜先按个人 AQ Rating 降序；同分时按 `impossible -> hard -> medium -> easy -> check-in` 的过题数向量降序，分数与向量都相同时并列。五档通过数为 CF 与 AtCoder 练习的合计，图片同时显示整数 AQ Rating 与过题数。个人初始分默认1500，练习只记过题数，比赛才结算Rating。启动时会自动修复旧版练习数据，把已有 `source_solved_counts` 重新汇总到总通过数。
+排行榜先按个人 AQ Rating 降序；同分时按 `impossible -> hard -> medium -> easy -> check-in` 的过题数向量降序，分数与向量都相同时并列。五档通过数为 CF 与 AtCoder 练习的合计，图片同时显示整数 AQ Rating 与过题数。个人初始分默认500，练习只记过题数，比赛才结算Rating。启动时会自动修复旧版练习数据，把已有 `source_solved_counts` 重新汇总到总通过数。
 
 用法：
 
@@ -580,7 +580,7 @@ curl -I -L \
 
 ## AQ 难度与比赛建立
 
-AQ 是本项目自己的整数刻度，CF rating / AT difficulty 通过固定映射得到题目 AQ 难度。玩家初始 Rating 默认 1500，可用 `AQ_INITIAL_RATING` 修改；题目 AQ 难度、个人 Rating 和单场 Perf 分别保存。
+AQ 是本项目自己的整数刻度，CF rating / AT difficulty 通过固定映射得到题目 AQ 难度。玩家初始 Rating 默认 500，可用 `AQ_INITIAL_RATING` 修改；题目 AQ 难度、个人 Rating 和单场 Perf 分别保存。
 
 题目难度采用固定的单调分段映射，CF rating / AT difficulty 只负责确定 AQ 初值，比赛结果不再修正题目难度。同题源的相同原站分数始终得到相同整数 AQ 分数，不会逐题随机让 AI 打分。
 
@@ -688,10 +688,10 @@ CONTEST_GROUP_API_TIMEOUT_SECONDS=10
 进度、待发送正文和每群确认都持久化，重启可继续。全部滚完后解封，依次向各算法群发最终排名、所有原题号/链接，再原子结算CF式Rating并私聊参赛者。未完成公开流程不加分，重复任务不重复结算。赛后清空原始提交正文和已完成公告正文，保留必要的成绩、引用ID、发布确认和审计信息。
 
 ```env
-AQ_INITIAL_RATING=1500
+AQ_INITIAL_RATING=500
 ```
 
-新用户有初始分，单场涨跌按CF式算法计算且为整数；练习不参与个人Rating。普通 `/rank` / `/ranklist` 按个人 AQ Rating 降序，同分按 `IMP → H → M → E → CI` 的练习过题数向量降序；Rating和向量都相同时并列。排行榜纳入有练习过题记录或AQ账户的人，尚无AQ账户的练习用户使用初始分1500（可配置）；0AC参赛者与手动设分用户也可上榜。图片保留练习过题数并显示整数AQ分数；带比赛ID的榜单仍按ACM过题数和罚时排名。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于比赛结算，留审计记录，不改已开始比赛的赛前Rating快照。
+新用户有初始分，单场涨跌按CF式算法计算且为整数；练习不参与个人Rating。普通 `/rank` / `/ranklist` 按个人 AQ Rating 降序，同分按 `IMP → HRD → MID → ESY → CHK` 的练习过题数向量降序；Rating和向量都相同时并列。排行榜纳入有练习过题记录或AQ账户的人，尚无AQ账户的练习用户使用初始分500（可配置）；0AC参赛者与手动设分用户也可上榜。图片保留练习过题数并显示整数AQ分数；带比赛ID的榜单仍按ACM过题数和罚时排名。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于比赛结算，留审计记录，不改已开始比赛的赛前Rating快照。
 
 ## Contest / Duel Rating 计算核心
 
@@ -701,7 +701,7 @@ AQ_INITIAL_RATING=1500
 
 核心函数在 `bot/services/rating.py` 和 `cf_rating.py`，`rate_contest` 也可供Duel复用。结算事务幂等，已结算比赛删除后不回滚分数；删赛回收对外ID，内部记录保持独立，重用ID不会继承旧成绩。
 
-管理员可用 `/set rating all 1500` 将已知用户统一重置成1500；省略数值时使用 `AQ_INITIAL_RATING`（默认1500）。人工改分有审计记录，不更改已开始比赛的赛前快照。`/contest list all` 供超管查看包括结束场次在内的全部未删除比赛。
+`/set rating all 500` 会将所有已知用户重置为500，并持久保存当前Bot的新用户默认分；重启后仍生效，覆盖 `.env` 的初始值。已开始比赛的赛前快照及历史结算不变。榜单分数与名次合并显示为 `500 #3`，名次较小；五档过题数按 `IMP / HRD / MID / ESY / CHK` 排列。 人工改分有审计记录；省略数值时使用当前默认分。`/contest list all` 供超管查看包括结束场次在内的全部未删除比赛。
 
 ## 本地运行手册
 

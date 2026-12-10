@@ -92,6 +92,22 @@ def test_bulk_reset_all_known_users_is_integer_scoped_and_preserves_snapshots(ga
     with pytest.raises(store.ContestError): play.reset_account_ratings('10000',1600.5,actor_id='90001')
 
 
+def test_reset_persists_default_for_new_users_and_future_contests(games,monkeypatch):
+    clock,spec,record,item=games
+    monkeypatch.setattr(submission,'_load_stats',lambda:{'users':{}})
+    monkeypatch.setenv('AQ_INITIAL_RATING','1500')
+    assert play.reset_account_ratings('10000',500,actor_id='90001')==0
+    # Read through fresh database connections, as after a process restart.
+    monkeypatch.setenv('AQ_INITIAL_RATING','1800')
+    assert store.initial_rating('10000')==500
+    assert play.account_rating('10000','99999')==500
+    assert play.account_rating('other','99999')==1800
+    assert store.get_contest(record['id'])['initial_rating']==500
+    future=store.create_contest(replace(spec,name='next',start_at=spec.end_at+1800),bot_id='10000',creator_id='90001')
+    assert future['initial_rating']==500
+    assert play.account_ratings('10000')=={}
+
+
 def test_username_api_is_preferred_and_group_card_is_never_used():
     async def run():
         bot=SimpleNamespace(self_id='10000',call_api=AsyncMock(return_value={'nickname':'真正用户名','card':'错误群名片'}))

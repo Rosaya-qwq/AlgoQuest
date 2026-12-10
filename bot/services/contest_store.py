@@ -46,6 +46,8 @@ def connection():
         CREATE TABLE IF NOT EXISTS contest_accounts(
             bot_id TEXT NOT NULL,user_id TEXT NOT NULL,rating INTEGER NOT NULL,
             PRIMARY KEY(bot_id,user_id));
+        CREATE TABLE IF NOT EXISTS contest_rating_defaults(
+            bot_id TEXT PRIMARY KEY,rating INTEGER NOT NULL,actor_id TEXT NOT NULL,updated_at INTEGER NOT NULL);
         """)
         if "pre_rating" not in {row["name"] for row in db.execute("PRAGMA table_info(registrations)")}:
             db.execute("ALTER TABLE registrations ADD COLUMN pre_rating INTEGER")
@@ -174,7 +176,7 @@ def create_contest(spec: ContestSpec, *, bot_id: str, creator_id: str, now: int 
         except sqlite3.IntegrityError as exc:
             raise ContestError("这个比赛名已经用过了，换个名字，或者先删除旧比赛。") from exc
         cid = cursor.lastrowid
-        db.execute("UPDATE contests SET initial_rating=?,public_id=? WHERE id=?",(initial_rating(),public_id,cid))
+        db.execute("UPDATE contests SET initial_rating=?,public_id=? WHERE id=?",(initial_rating(bot_id,db=db),public_id,cid))
         db.execute("INSERT OR REPLACE INTO selections VALUES(?,?,?)", (str(bot_id), str(creator_id), cid))
         return _get(db, cid)
 
@@ -343,12 +345,19 @@ def private_group(bot_id: str,user_id: str):
         return row["group_id"] if row else None
 
 
-def initial_rating() -> int:
+def initial_rating(bot_id: str | None = None, *, db=None) -> int:
+    if bot_id is not None:
+        if db is None:
+            with connection() as current:
+                return initial_rating(bot_id,db=current)
+        row=db.execute("SELECT rating FROM contest_rating_defaults WHERE bot_id=?",(str(bot_id),)).fetchone()
+        if row is not None:
+            return int(row['rating'])
     try:
-        value=int(os.getenv("AQ_INITIAL_RATING","1500"))
-        return value if abs(value)<=1000000 else 1500
+        value=int(os.getenv("AQ_INITIAL_RATING","500"))
+        return value if abs(value)<=1000000 else 500
     except ValueError:
-        return 1500
+        return 500
 
 
 def active_contest(bot_id: str, *, now: int|None=None):

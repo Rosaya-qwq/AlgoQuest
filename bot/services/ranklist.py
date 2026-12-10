@@ -62,7 +62,7 @@ def get_rank_entries(bot_id: str) -> list[dict[str, Any]]:
             "total_solved": 0,
             "difficulty_solved_counts": {key: 0 for key in DIFFICULTIES},
         })
-    initial = initial_rating()
+    initial = initial_rating(bot_id)
     result = []
     for user_id, entry in entries.items():
         if user_id == str(bot_id) or not re.fullmatch(r"[0-9]{5,12}", user_id):
@@ -134,7 +134,7 @@ async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None
     all_entries=_with_display_ranks(get_rank_entries(bot_id))
     entry=next((item for item in all_entries if item["user_id"]==user_id),None)
     rank=entry.get("display_rank") if entry else None
-    entry=entry or {"user_id":user_id,"aq_rating":initial_rating(),"total_solved":0,"difficulty_solved_counts":{}}
+    entry=entry or {"user_id":user_id,"aq_rating":initial_rating(bot_id),"total_solved":0,"difficulty_solved_counts":{}}
     user_names=user_names or {}
     name=user_names.get(user_id,f"用户 {user_id}")
     avatars=await _download_avatars([user_id],size=160)
@@ -162,13 +162,10 @@ async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None
     _draw_text(draw,(x,125),_fit_text(draw,name,name_font,750),name_font,color)
     _draw_text(draw,(x,174),f"uid {user_id}",small,MUTED)
     _draw_text(draw,(x,220),"AQ Rating",small,MUTED)
-    _draw_text(draw,(x,245),str(entry["aq_rating"]),number,color)
-    _draw_text(draw,(600,220),"Rank",small,MUTED)
-    _draw_text(draw,(600,255),f"#{rank}" if rank else "暂无排名",_load_font(30,bold=True),TEXT)
+    _draw_rating_rank(draw,(x,245),entry["aq_rating"],rank,number,_load_font(23,bold=True))
     _draw_text(draw,(880,220),"练习已通过",small,MUTED)
     _draw_text(draw,(880,245),str(entry["total_solved"]),number,TEXT)
     _draw_text(draw,(MARGIN,353),"练习过题数",body,MUTED)
-    labels={"check-in":"签到","easy":"简单","medium":"中等","hard":"困难","impossible":"地狱"}
     gap=12
     cell_width=(WIDTH-2*MARGIN-4*gap)/5
     counts=entry["difficulty_solved_counts"]
@@ -176,7 +173,7 @@ async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None
         left=MARGIN+i*(cell_width+gap)
         tint=tuple(int(COLORS[key][j:j+2],16) for j in (1,3,5))
         draw.rounded_rectangle((left,397,left+cell_width,523),radius=14,fill=_tint(tint),outline=BORDER)
-        _draw_text(draw,(int(left)+20,416),labels[key],body,tint)
+        _draw_text(draw,(int(left)+20,416),_difficulty_label(key),body,tint)
         _draw_text(draw,(int(left)+20,450),str(int(counts.get(key,0))),_load_font(36,bold=True),TEXT)
     RANKLIST_DIR.mkdir(parents=True,exist_ok=True)
     path=RANKLIST_DIR/f"ranklist_{bot_id}_{user_id}.png"
@@ -221,10 +218,7 @@ def _draw_rank_row(
     row_fill = (248, 250, 252) if rank % 2 else (255, 255, 255)
     draw.rounded_rectangle((x1, y + 8, x2, y + ROW_HEIGHT - 8), radius=14, fill=row_fill, outline=BORDER)
 
-    medal = {1: (245, 158, 11), 2: (148, 163, 184), 3: (180, 83, 9)}.get(rank, TEAL)
-    draw.text((x1 + 24, y + 36), f"#{rank}", font=font_rank, fill=medal)
-
-    avatar_x = x1 + 108
+    avatar_x = x1 + 20
     avatar_y = y + 18
     if avatar is None:
         draw.ellipse(
@@ -247,14 +241,14 @@ def _draw_rank_row(
         font=font_body, fill=MUTED,
     )
 
-    rating_x = x1 + 500
+    rating_x = x1 + 410
     _draw_text(draw, (rating_x, y + 20), "AQ Rating", font_small, MUTED)
-    draw.text((rating_x, y + 42), str(int(entry["aq_rating"])), font=font_rank, fill=rating_rgb(int(entry["aq_rating"])))
+    _draw_rating_rank(draw,(rating_x,y+42),entry["aq_rating"],rank,font_rank,font_small)
 
     badge_x = WIDTH - MARGIN - 430
     badge_y = y + 28
     counts = entry["difficulty_solved_counts"]
-    for key in DIFFICULTIES:
+    for key in RANK_DIFFICULTY_ORDER:
         value = int(counts.get(key, 0))
         label = _difficulty_label(key)
         color = DIFFICULTY_COLORS[key]
@@ -297,12 +291,21 @@ def _with_display_ranks(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _difficulty_label(key: str) -> str:
     return {
-        "check-in": "CI",
-        "easy": "E",
-        "medium": "M",
-        "hard": "H",
+        "check-in": "CHK",
+        "easy": "ESY",
+        "medium": "MID",
+        "hard": "HRD",
         "impossible": "IMP",
     }[key]
+
+
+def _draw_rating_rank(draw,xy,rating,rank,number_font,rank_font) -> None:
+    x,y=xy
+    value=str(int(rating))
+    _draw_text(draw,(x,y),value,number_font,rating_rgb(int(rating)))
+    offset=number_font.getbbox(value)[3]-rank_font.getbbox('#0')[3]
+    _draw_text(draw,(x+int(_text_length(draw,value,number_font))+4,y+offset),
+               f'#{rank}' if rank is not None else '未排名',rank_font,MUTED)
 
 
 def _ranklist_title() -> str:

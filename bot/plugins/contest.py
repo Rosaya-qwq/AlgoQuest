@@ -597,9 +597,9 @@ async def handle_set(bot: Bot,event: MessageEvent,args: Message=CommandArg()):
     parts=args.extract_plain_text().split()
     try:
         if len(parts)>=2 and parts[0].lower()=="rating" and parts[1].lower()=="all" and len(parts) in {2,3}:
-            value=int(parts[2]) if len(parts)==3 else store.initial_rating()
+            value=int(parts[2]) if len(parts)==3 else store.initial_rating(str(bot.self_id))
             count=play.reset_account_ratings(str(bot.self_id),value,actor_id=str(event.user_id))
-            await _event_text(bot,event,f"{count}个人的AQ Rating统一设成{value}了。")
+            await _event_text(bot,event,f"默认AQ Rating改成{value}了，{count}个人的分数也一起改了，新用户从这个分数开始。")
         elif len(parts)==3 and parts[0].lower()=="rating":
             before,after=play.set_account_rating(str(bot.self_id),parts[1],int(parts[2]),actor_id=str(event.user_id))
             await _event_text(bot,event,f"{parts[1]} 的AQ Rating：{before} → {after}。")
