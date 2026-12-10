@@ -316,7 +316,7 @@ def _ranklist_title() -> str:
 
 
 def _ranklist_subtitle() -> str:
-    return env_text("ALGOQUEST_RANKLIST_SUBTITLE", "AQ Rating ↓ · Tie-break: IMP/H/M/E/CI ↓.")
+    return env_text("ALGOQUEST_RANKLIST_SUBTITLE", "")
 
 
 def _ranklist_empty_text() -> str:

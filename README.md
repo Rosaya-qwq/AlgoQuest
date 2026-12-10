@@ -254,7 +254,7 @@ Cookie 仅保存在不入 Git 的 `.env` 中，不会写入题解缓存或发送
 NICKNAME=["AlgoQuest","算法练习"]
 ALGOQUEST_DISPLAY_NAME=AlgoQuest
 ALGOQUEST_RANKLIST_TITLE="{app_name} AQ Ranklist"
-ALGOQUEST_RANKLIST_SUBTITLE="AQ Rating ↓ · Tie-break: IMP/H/M/E/CI ↓."
+ALGOQUEST_RANKLIST_SUBTITLE=""
 ALGOQUEST_RANKLIST_FOOTER="Same AQ Rating and solved vector share rank."
 ALGOQUEST_USER_RANK_TITLE="{user_name}'s {app_name} Card"
 ```
