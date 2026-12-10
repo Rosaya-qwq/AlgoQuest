@@ -1,4 +1,6 @@
 from __future__ import annotations
+from bot.services.commands import command_aliases
+
 
 import sqlite3
 
@@ -17,7 +19,7 @@ from bot.services.stars import (
 )
 
 __plugin_meta__ = PluginMetadata(name="题目收藏", description="收藏自己想留的 CF / AtCoder 题目。", usage="/star [+-] [题号]")
-star_cmd = on_command("star", aliases={"收藏题目"}, priority=5, block=True)
+star_cmd = on_command("star", aliases=command_aliases('star', '收藏题目'),priority=5, block=True)
 USAGE = "用法：/star 查询；/star [+|-] CF2062A 或 AT_arc017_1；也可引用题解发送 /star 或 /star -。"
 
 

@@ -50,7 +50,7 @@ def test_rating_rank_is_combined_with_smaller_rank_and_equal_width_labels(monkey
     assert calls[1].args[3].size<calls[0].args[3].size
     assert calls[1].args[1][0]>calls[0].args[1][0]
     labels=[ranklist._difficulty_label(key) for key in ranklist.RANK_DIFFICULTY_ORDER]
-    assert labels==['IMP','HRD','MID','ESY','CHK']
+    assert labels==['IMP','HRD','MED','ESY','CHK']
     assert {len(label) for label in labels}=={3}
 
 

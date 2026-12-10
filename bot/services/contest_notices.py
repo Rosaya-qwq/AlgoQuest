@@ -14,11 +14,11 @@ def notice_text(record,kind: str) -> str:
            f"北京时间 {format_time(spec.start_at)}，{spec.duration}min，{len(record['items']) or sum(spec.difficulty)}题。",
            f"每次未通过罚 {spec.penalty}min；最后 {min(spec.frozen,spec.duration)}min封榜。" if spec.frozen else f"每次未通过罚 {spec.penalty}min，不封榜。"]
     if kind=="start":
-        lines += ["整合题面PDF上传到群文件 contest 文件夹。", "私聊 /cur A 看题，/submit A 思路 提交；有提交即参赛。",
+        lines += ["整合题面PDF上传到群文件 contest 文件夹。", "私聊 /current A 看题，/submit A 思路 提交；有提交即参赛。",
                   "请勿在群里提交，第二次群内提交会被取消本场资格。"]
     else:
         lines.append("/contest list 看赛程；开赛后私聊提交即参赛。")
-    lines.append(f"/rank {contest_id(record)} 看榜。")
+    lines.append(f"/ranklist {contest_id(record)} 看榜。")
     return "\n".join(lines)
 
 

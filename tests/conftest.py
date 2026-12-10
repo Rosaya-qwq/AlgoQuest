@@ -2,6 +2,7 @@
 import pytest
 from bot.services import user_names
 from bot.services import contest_store,contest_booklet,contest_render,contest_problems
+from bot.services import submission
 
 @pytest.fixture(autouse=True)
 def isolate_user_profiles(monkeypatch,tmp_path):
@@ -10,3 +11,4 @@ def isolate_user_profiles(monkeypatch,tmp_path):
     monkeypatch.setattr(contest_booklet,"BOOKLET_DIR",tmp_path/"booklets")
     monkeypatch.setattr(contest_render,"BOARD_DIR",tmp_path/"boards")
     monkeypatch.setattr(contest_problems,"ASSET_DIR",tmp_path/"assets")
+    monkeypatch.setattr(submission,'USER_STATS_PATH',tmp_path/'users.json')

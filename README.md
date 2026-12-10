@@ -27,16 +27,16 @@
 
 - `/ping`：检查机器人是否在线；默认返回 `pong`，可在 `.env` 中配置为发送个人图片表情包。
 - `/help`：查看当前指令和各难度 rating 区间。
-- `/giveup <cf|at> <难度>`：在当前群 `algo:enable` 时可用，普通群成员按本群 `giveup:count` 投票放弃当前题；全局超管和本群群管理可直接放弃。放弃后揭示原题名称、链接和简要题解，然后刷新下一题。仍兼容 `/random`、`随机题` 别名。
+- `/giveup <codeforces|atcoder> <难度>`：在当前群 `algo:enable` 时可用，普通群成员按本群 `giveup:count` 投票放弃当前题；全局超管和本群群管理可直接放弃。放弃后揭示原题名称、链接和简要题解，然后刷新下一题。命令缩写统一见下文；旧 `/random` 已移除。
 - `/add <uid>` / `/remove <uid>`：管理员维护黑名单，黑名单用户不能使用机器人指令。
-- `/del <uid>`：超级管理员删除某个用户在榜单中的所有数据。
-- `/cur <cf|at> <难度>`：在当前群 `algo:enable` 时可用，重新发送当前难度的题面图片，避免题面被聊天记录刷走。
-- `/submit <cf|at> <难度> <题解描述>`：在当前群 `algo:enable` 时可用，提交当前难度题目的题解描述，由 DeepSeek 进行思路评审，只记录提交次数和各难度解题数。
-- `/pass <cf|at> <难度>`：在当前群 `algo:enable` 时，本群群管理或全局超管回复用户提交消息，强制通过当前题；不能手动输入 uid，一血已产生时无效。
-- `/rank`：在当前群 `algo:enable` 时可用；`rank:self` 时普通用户只能查看自己，`rank:all` 时全体可查看全体排行榜，本群群管理和全局超管始终可查看全体。图片包含头像、用户名、uid、总通过数和五档难度通过数。
+- `/delete <uid>`：超级管理员删除某个用户在榜单中的所有数据。
+- `/current <codeforces|atcoder> <难度>`：在当前群 `algo:enable` 时可用，重新发送当前难度的题面图片，避免题面被聊天记录刷走。
+- `/submit <codeforces|atcoder> <难度> <题解描述>`：在当前群 `algo:enable` 时可用，提交当前难度题目的题解描述，由 DeepSeek 进行思路评审，只记录提交次数和各难度解题数。
+- `/pass <codeforces|atcoder> <难度>`：在当前群 `algo:enable` 时，本群群管理或全局超管回复用户提交消息，强制通过当前题；不能手动输入 uid，一血已产生时无效。
+- `/ranklist`：在当前群 `algo:enable` 时可用；`rank:self` 时普通用户只能查看自己，`rank:all` 时全体可查看全体排行榜，本群群管理和全局超管始终可查看全体。图片包含头像、用户名、uid、总通过数和五档难度通过数。
 - `/emoji <表情或ID>`：在当前群 `emoji:enable` 时可用；全局超管任意时刻可用。给本条消息贴同款 QQ 表情；如果引用某条消息，则只给被引用的消息贴表情。群成员单独发送一个 Unicode 表情或 QQ 表情时，也会触发跟贴；全局超管发送 Unicode 表情且贴成功后会自动学习绑定。`/emoji 368` 这类数字会直接作为 SnowLuma / OneBot 表情回应 ID 尝试贴上，不可用时返回“表情不可用”。手动给某条消息贴表情时，机器人会尝试给同一条消息贴同款表情；失败时静默。`/emoji <表情>=<ID>` 可以绑定 Unicode 表情与贴表情 ID，`/emoji <表情>!=<ID>` 删除绑定；绑定左侧必须是单个 Unicode 表情，右侧必须全为数字，变体选择符会被规范化去重。未绑定 Unicode 表情会尝试用 Unicode 十进制码点作为 ID，贴成功后自动绑定。
-- `/init <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable>`：超级管理员或 Bot 自身账号修改当前群/私聊配置。支持只传部分项，例如 `/init algo:enable`，省略项保持原值。新群和未授权私聊默认各功能关闭。
-- `/config`：查看当前群或私聊配置，附带一行可直接复制执行的 `/init ...` 命令。
+- `/initialize <algo:enable|disable> <rank:self|all> <giveup:count> <emoji:enable|disable>`：超级管理员或 Bot 自身账号修改当前群/私聊配置。支持只传部分项，例如 `/initialize algo:enable`，省略项保持原值。新群和未授权私聊默认各功能关闭。
+- `/configuration`：查看当前群或私聊配置，附带一行可直接复制执行的 `/initialize ...` 命令。
 - `/emoji <名称>`：引用单张图片或表情包，使用指定名称作为 QQ 预览摘要重发。例如引用图片发送 `/emoji 1`。引用普通文字时仍按原有规则贴表情回应。
 - `/star`：查询自己的收藏题单；`/star [+|-] <题号>` 添加或移除，省略符号默认添加。也可引用含题号的题解发送 `/star` 收藏、发送 `/star -` 移除。
 
@@ -46,16 +46,16 @@
 
 Bot 自己的 QQ 账号也可以直接修改配置，无需把 Bot QQ 加进 `SUPERUSERS`：
 
-- 在群里用 Bot 账号发送 `/init algo:enable`，开启当前群的算法功能。
-- **用 Bot 账号打开 A 的私聊，向 A 发送 `/init algo:enable`**，只授予 A 在私聊使用 `/cur`、`/submit`、`/rank`、`/star`、`/giveup`、`/help`、`/ping` 的权限。
-- 在 A 的私聊中发送 `/init algo:disable` 撤销其算法私聊权限；其他已配置项保持原值。
-- 发送 `/config` 查看当前群或当前私聊对象的配置。普通用户只可查看自己的已配置会话，不能自行使用 `/init` 开通权限。
+- 在群里用 Bot 账号发送 `/initialize algo:enable`，开启当前群的算法功能。
+- **用 Bot 账号打开 A 的私聊，向 A 发送 `/initialize algo:enable`**，只授予 A 在私聊使用 `/current`、`/submit`、`/ranklist`、`/star`、`/giveup`、`/help`、`/ping` 的权限。
+- 在 A 的私聊中发送 `/initialize algo:disable` 撤销其算法私聊权限；其他已配置项保持原值。
+- 发送 `/configuration` 查看当前群或当前私聊对象的配置。普通用户只可查看自己的已配置会话，不能自行使用 `/initialize` 开通权限。
 
-**前提：在 SnowLuma 连接此 Bot 的「WS 客户端」配置中开启“上报自身消息”（`reportSelfMessage`）。** 关闭时，Bot 程序收不到你用 Bot QQ 手动发送的命令。项目已支持 SnowLuma 的 `message_sent` 自发消息事件；私聊根据 `target_id` 确定接收者，字段缺失时不会误把权限授予 Bot 自己。程序发出的配置回复带有说明前缀，不会被回传后再次当成 `/init` 执行。
+**前提：在 SnowLuma 连接此 Bot 的「WS 客户端」配置中开启“上报自身消息”（`reportSelfMessage`）。** 关闭时，Bot 程序收不到你用 Bot QQ 手动发送的命令。项目已支持 SnowLuma 的 `message_sent` 自发消息事件；私聊根据 `target_id` 确定接收者，字段缺失时不会误把权限授予 Bot 自己。程序发出的配置回复带有说明前缀，不会被回传后再次当成 `/initialize` 执行。
 
 私聊权限按用户独立保存到 `data/group_config/private.json`，群配置仍保存在 `data/group_config/groups.json`。A 的私聊授权不会开启任何群功能，也不会授权其他人，更不会把 A 变成超级管理员。私聊默认放弃票数为 1，投票/冷却与其他会话隔离。题库、当前题目和榜单继续沿用原有共享机制。
 
-超管在自己与 Bot 的私聊中发送 `/init algo:enable`，修改的是这段私聊的权限；给 A 授权应按上面步骤由 Bot 账号在 A 的聊天窗口中发送。
+超管在自己与 Bot 的私聊中发送 `/initialize algo:enable`，修改的是这段私聊的权限；给 A 授权应按上面步骤由 Bot 账号在 A 的聊天窗口中发送。
 
 ## 个人图片与题目收藏
 
@@ -95,6 +95,25 @@ ALGOQUEST_PING_IMAGE_SUMMARY=pong
 引用题解发送 `/star` 默认添加，引用发送 `/star -` 移除。引用文本中出现多个不同题号时，要求直接指定一个。机器人会记录新发送的题解消息对应的题号，因此纯图片题解也可直接引用收藏，并支持机器人重启后识别。旧版纯图片消息没有关联记录且没有可读取的题号时，请直接输入题号。
 
 收藏与题解消息关联保存到运行数据目录的 `stars/stars.sqlite3`，默认路径为 `data/stars/stars.sqlite3`。数据库只保存用户 ID、题号、收藏时间以及机器人的题解消息 ID；不保存引用图片及其下载地址。
+
+## 命令、权限和缓存
+
+正式命令与示例均使用完整英文名称：`/current`、`/ranklist`、`/initialize`、`/configuration`、`/delete`。保留至少三个字母的无歧义前缀，例如 `/cur`、`/sub`、`/giv`、`/ran`、`/ini`、`/conf`、`/cont`、`/del`；常用的 `/rank`、`/init`、`/config` 也继续可用。完整用法如 `/submit codeforces medium 完整思路`，简写为 `/sub cf med 完整思路`。
+
+难度使用 `check-in / easy / medium / hard / impossible`，统一三字母缩写为 `chk / esy / med / hrd / imp`；题源仍兼容 `cf / at`。图中五档按 `IMP / HRD / MED / ESY / CHK` 排列。旧 `ci`、`mid` 和单字母难度不支持。
+
+`/help` 按普通用户、群管理员和超级管理员分别展示当前可用命令。`/queue`（`/que`）仅超管私聊可用，显示当前 Bot 的练习与比赛判题队列，包括用户名（用户ID）、尝试题目、等待/准备判题/判题中/更新题目状态；比赛只显示比赛ID与正式字母，不暴露原题。完成、取消、异常退出后即移除队列元信息，不保存正文。
+
+比赛 AC 在赛后最终结算时计入对应题源和难度的已通过统计；赛中不变化，DQ 不计入，WA 不增加过题数。每场每人每题只计一次，重复结算和崩溃重试不会重复加。启动时会补入历史已结算比赛的 AC；删除已结算比赛不扣除过题数。
+
+只记录实际接收的提交，不记录普通 QQ 上下文。练习引用最多24小时、1000条，换题清理；比赛关闭新引用，提交正文在结算、DQ、删赛后清理，保留必要成绩。题面、题解文字、收藏和统计独立于图片缓存。
+
+生成图片缓存默认5分钟过期，每60秒扫描一次；原题参考配图最多保留1天。图片缓存合计默认256MiB，超限优先清理旧图，最近30秒生成或待上传的图片先保留。题面 PNG 删除后从语义正文恢复，不重复抓取或调用 AI。`source/` 原始图片、PDF题册、正文/公式资源和数据库不受图片清理影响。
+
+```env
+ALGOQUEST_IMAGE_CACHE_TTL_SECONDS=300
+ALGOQUEST_IMAGE_CACHE_MAX_MB=256
+```
 
 ## DeepSeek 接入
 
@@ -173,16 +192,16 @@ ALGOQUEST_USER_RANK_TITLE="{user_name}'s {app_name} Card"
 用法：
 
 ```text
-/submit cf easy 我的做法是先排序，然后用双指针维护……
+/submit codeforces easy 我的做法是先排序，然后用双指针维护……
 ```
 
 补充思路时，可以引用自己上一条提交，再发：
 
 ```text
-/submit cf easy 这里补一下为什么这样选是对的……
+/submit codeforces easy 这里补一下为什么这样选是对的……
 ```
 
-引用的提交还引用了更早的提交时，会一起带上，按从旧到新排列；后面的内容明确修正前文时，以修正为准。也可以引用后只发 `/submit cf easy`，重新提交已有内容。只能引用当前群/私聊中、自己对当前这道题的提交，按实际题目及出题轮次核对；其他人、其他题目、普通聊天或没有记录的旧消息都无效。无效引用会说明原因，有新内容时只判新内容，没有新内容则不判题。
+引用的提交还引用了更早的提交时，会一起带上，按从旧到新排列；后面的内容明确修正前文时，以修正为准。也可以引用后只发 `/submit codeforces easy`，重新提交已有内容。只能引用当前群/私聊中、自己对当前这道题的提交，按实际题目及出题轮次核对；其他人、其他题目、普通聊天或没有记录的旧消息都无效。无效引用会说明原因，有新内容时只判新内容，没有新内容则不判题。
 
 引用记录只从新版本实际收到的 `/submit` 建立，不读取整段聊天，也不递归请求 QQ 历史消息。每条只存这次新写的文本、父提交消息 ID，以及核验作者和题目所需的信息，不重复保存整条引用链。保存位置为 `data/submissions/references.sqlite3`（支持 `ALGOQUEST_DATA_DIR`），换题时立即清理旧轮次记录，后台每分钟清理一次，最多保留 24 小时、1000 条。重启后仍可使用未过期的记录；断链或记录已清理时会提示，不会悄悄把残缺的链交给判题。每条链含本次提交最多 20 条，合并后的文本最多 48000 字符；超限需要整理成一条再交，不会静默截断。清理引用不影响解题统计。
 
@@ -285,7 +304,7 @@ PROBLEM_HTTP_PROXY=
 
 - `PROBLEM_FETCH_MAX_ROUNDS=0` 表示题面抓取/渲染失败后持续重试，直到抓到可用题目。
 - `PROBLEM_STARTUP_FETCH_MAX_ROUNDS=1` 表示启动时每档最多试一轮，避免 CF 主站/镜像不可用时卡住启动；启动后后台维护任务会继续补题。
-- `PROBLEM_BUFFER_MAINTENANCE_INTERVAL_SECONDS` 控制后台补题间隔。只有题目槽位缺失、题面文本为空或 PNG 文件丢失时，后台才会重新抓取并渲染题目。
+- `PROBLEM_BUFFER_MAINTENANCE_INTERVAL_SECONDS` 控制后台补题间隔。只有题目槽位或题面正文缺失时，后台才会补题；仅 PNG 过期时用已有正文重新渲染，不抓题或调用 AI。
 - 后台维护只会补充缺失或损坏的题面缓存。简要题解 `ai_brief` 属于可选数据，生成失败不会删除题面、换题或在每轮维护中重复调用 DeepSeek，以免配置错误时持续消耗 API 额度。
 - `CODEFORCES_CLOUDSCRAPER_ENABLED=true` 表示普通 httpx 抓取 CF 题面失败后，再尝试使用 `cloudscraper` 处理 Cloudflare challenge。它不是万能的；如果 CF 的 challenge 需要真实浏览器交互或当前服务器 IP 被强拦，仍然需要代理或可用镜像。
 - `LUOGU_ENABLED=true` 表示 CF/AtCoder 主站题面抓取失败后，尝试解析洛谷搬运页。CF 的回退顺序为主站/镜像/cloudscraper -> 洛谷 -> VJudge，AtCoder 为主站 -> 洛谷。洛谷题面页是公开页面，不需要账号或 Cookie。
@@ -346,7 +365,7 @@ sudo install -d -m 750 -o mihomo -g mihomo /etc/mihomo /var/lib/mihomo
 如果代理服务商提供“Clash 订阅”或可下载的 Clash YAML，优先使用它，不要把订阅 URL、Trojan 密码或完整配置提交到 Git 仓库。将配置保存为：
 
 ```text
-/etc/mihomo/config.yaml
+/etc/mihomo/configuration.yaml
 ```
 
 然后确认配置中至少有下面几项；已有同名项时修改原项，不要重复添加：
@@ -398,9 +417,9 @@ rules:
 限制配置文件权限并检查语法：
 
 ```bash
-sudo chown mihomo:mihomo /etc/mihomo/config.yaml
-sudo chmod 600 /etc/mihomo/config.yaml
-sudo -u mihomo /usr/local/bin/mihomo -t -d /var/lib/mihomo -f /etc/mihomo/config.yaml
+sudo chown mihomo:mihomo /etc/mihomo/configuration.yaml
+sudo chmod 600 /etc/mihomo/configuration.yaml
+sudo -u mihomo /usr/local/bin/mihomo -t -d /var/lib/mihomo -f /etc/mihomo/configuration.yaml
 ```
 
 #### 3. 使用 systemd 托管 Mihomo
@@ -424,7 +443,7 @@ Type=simple
 User=mihomo
 Group=mihomo
 WorkingDirectory=/var/lib/mihomo
-ExecStart=/usr/local/bin/mihomo -d /var/lib/mihomo -f /etc/mihomo/config.yaml
+ExecStart=/usr/local/bin/mihomo -d /var/lib/mihomo -f /etc/mihomo/configuration.yaml
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -616,7 +635,7 @@ AQ_RATING_AT_ANCHORS=
 /contest + CF1A
 /contest - ARC_001B
 /contest retry C000001
-/contest del C000001
+/contest delete C000001
 ```
 
 查看比赛会选中它，`+/-` 修改当前选中的比赛。支持实际题号和旧 AT 字母别名。已有题目顺序不重排，管理员视图仍按难度显示；开赛时另生成、持久化一次统一的正式随机顺序，再发给创建者，开赛后禁止修改。删除会取消比赛，不执行结算。命令仅允许超管私聊操作。
@@ -636,20 +655,20 @@ ALGOQUEST_CONTEST_HELP_EXAMPLE="/contest name:蓝毛杯#0 times:YYYY/MM/DD,HH:MM
 开赛时固定一次随机题目顺序，统一编号 `A`–`Z`、`a`–`z`（区分大小写），并再次私聊创建者发送正式题单。群里收到开赛通知，整合PDF由匿名正文、样例、公式和插图一次排版为可选中文本的A4文档，浏览器直接分页，上传到群文件的 `contest` 子文件夹，显示文件名为“比赛名称.pdf”。部署时 Bot 与 SnowLuma 应能访问同一份本机PDF路径；桥接需要支持群文件列表、建文件夹和上传API。失败按下文的群发送配置重试并通知创建者，选手仍可私聊看题。
 
 ```text
-/cur A
+/current A
 /submit A 具体算法、构造和证明思路
-/rank C000001
+/ranklist C000001
 /ranklist C000001
 /rating
 ```
 
-比赛命令在私聊中直接可用，不需先 `/init`，也不需提前报名。私聊收到一条有效提交即参赛，最终 0 AC 也纳入榜单和Rating；只看题、空提交、预报名不算参赛。保留 `/cur C000001 A`、`/submit C000001 A 思路` 以及旧的 `/contest problem/submit C000001 序号 ...` 兼容写法。`/rank`、`/ranklist` 的比赛榜必须指定 ID；不带参数的 `/rank` 显示AQ排行榜。
+比赛命令在私聊中直接可用，不需先 `/initialize`，也不需提前报名。私聊收到一条有效提交即参赛，最终 0 AC 也纳入榜单和Rating；只看题、空提交、预报名不算参赛。保留 `/current C000001 A`、`/submit C000001 A 思路` 以及旧的 `/contest problem/submit C000001 序号 ...` 兼容写法。`/ranklist`、`/ranklist` 的比赛榜必须指定 ID；不带参数的 `/ranklist` 显示AQ排行榜。
 
-每条提交按服务端收到命令的时刻计时，截止时刻本身不接收，排队或渲染耗时不计入。支持引用自己的同场同题提交，最多20层、合并48000字符；他人/其他题/其他场的引用无效。同一人某题AC后，取消该题后续排队或在判的提交，不再调用AI、发判定或计WA；其他人和其他题不受影响。比赛判题比练习宽松，只私聊返回 `AC`、`未通过`、`暂未判定`，不给排队提示、错误位置、反例或题解。
+每条提交按服务端收到命令的时刻计时，截止时刻本身不接收，排队或渲染耗时不计入。比赛不支持引用提交，也不读取被引用消息；每次提交需直接写完整思路，最多48000字符。练习提交仍支持自己的同题链式引用。同一人某题AC后，取消该题后续排队或在判的提交，不再调用AI、发判定或计WA；其他人和其他题不受影响。比赛判题比练习宽松，只私聊返回 `AC`、`未通过`、`暂未判定`，不给排队提示、错误位置、反例或题解。
 
 比赛期间在任意群发送有效的比赛 `/submit`，会 **@该用户提醒**；同一场累计第二次群内提交即DQ，跨群累计，重复上报的同一消息不重复计数。DQ用户移出该场榜单与Rating，禁止继续提交，其未完成判题也不阻塞其他人结算。普通聊天、无效题目标号、非比赛时间不作为作弊提交。
 
-管理员私聊 `/contest del C000001` 删除比赛（`delete` 也可以）：停止组题、判题、PDF和滚榜任务，清空提交正文，给启用algo的群发送取消通知；未结算的不再加分，已结算的Rating保留。删除后赛程和榜单不再显示这场比赛，原比赛名、对外比赛ID和时间段可以重新使用，已上传的比赛PDF也会清理。取消通知与重试进度会保存，重启不会丢。
+管理员私聊 `/contest delete C000001` 删除比赛（`delete` 也可以）：停止组题、判题、PDF和滚榜任务，清空提交正文，给启用algo的群发送取消通知；未结算的不再加分，已结算的Rating保留。删除后赛程和榜单不再显示这场比赛，原比赛名、对外比赛ID和时间段可以重新使用，已上传的比赛PDF也会清理。取消通知与重试进度会保存，重启不会丢。
 
 同一Bot的上一场结束到下一场开始必须至少间隔30分钟，刚好30分钟允许。这里按正式答题时间检查；滚榜、结算是否能在间隔内完成由管理员安排，不自动推迟下场开赛。
 
@@ -672,7 +691,7 @@ CONTEST_GROUP_API_TIMEOUT_SECONDS=10
 
 ### ACM榜、封榜和滚榜
 
-`frozen` 表示最后多少分钟封榜，不填默认15分钟（短于15分钟的比赛取自身时长），`frozen:0` 关闭。`/rank C000001`、`/ranklist C000001` 可在算法群或私聊查看同一份文字榜，不受练习榜的 `rank:self` 限制。
+`frozen` 表示最后多少分钟封榜，不填默认15分钟（短于15分钟的比赛取自身时长），`frozen:0` 关闭。`/ranklist C000001`、`/ranklist C000001` 可在算法群或私聊查看同一份文字榜，不受练习榜的 `rank:self` 限制。
 
 排名按AC题数降序、总罚时升序，相同成绩共享名次。AC时间取从开赛起的整分钟数，题目罚时为首次AC分钟数加此前明确未通过次数乘 `penalty`。未AC的题罚时为0，失败100次与0次对Perf没有区别；榜单仍可显示尝试次数。接口故障/不确定不算WA；会影响首次AC或罚时的未决提交会阻止赛后揭晓与结算，可由超管结束后 `/contest rejudge C000001` 重判。
 
@@ -691,7 +710,7 @@ CONTEST_GROUP_API_TIMEOUT_SECONDS=10
 AQ_INITIAL_RATING=500
 ```
 
-新用户有初始分，单场涨跌按CF式算法计算且为整数；练习不参与个人Rating。普通 `/rank` / `/ranklist` 按个人 AQ Rating 降序，同分按 `IMP → HRD → MID → ESY → CHK` 的练习过题数向量降序；Rating和向量都相同时并列。排行榜纳入有练习过题记录或AQ账户的人，尚无AQ账户的练习用户使用初始分500（可配置）；0AC参赛者与手动设分用户也可上榜。图片保留练习过题数并显示整数AQ分数；带比赛ID的榜单仍按ACM过题数和罚时排名。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于比赛结算，留审计记录，不改已开始比赛的赛前Rating快照。
+新用户有初始分，单场涨跌按CF式算法计算且为整数；练习不参与个人Rating。普通 `/ranklist` / `/ranklist` 按个人 AQ Rating 降序，同分按 `IMP → HRD → MED → ESY → CHK` 的练习过题数向量降序；Rating和向量都相同时并列。排行榜纳入有练习过题记录或AQ账户的人，尚无AQ账户的练习用户使用初始分500（可配置）；0AC参赛者与手动设分用户也可上榜。图片保留练习过题数并显示整数AQ分数；带比赛ID的榜单仍按ACM过题数和罚时排名。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于比赛结算，留审计记录，不改已开始比赛的赛前Rating快照。
 
 ## Contest / Duel Rating 计算核心
 
@@ -701,7 +720,7 @@ AQ_INITIAL_RATING=500
 
 核心函数在 `bot/services/rating.py` 和 `cf_rating.py`，`rate_contest` 也可供Duel复用。结算事务幂等，已结算比赛删除后不回滚分数；删赛回收对外ID，内部记录保持独立，重用ID不会继承旧成绩。
 
-`/set rating all 500` 会将所有已知用户重置为500，并持久保存当前Bot的新用户默认分；重启后仍生效，覆盖 `.env` 的初始值。已开始比赛的赛前快照及历史结算不变。榜单分数与名次合并显示为 `500 #3`，名次较小；五档过题数按 `IMP / HRD / MID / ESY / CHK` 排列。 人工改分有审计记录；省略数值时使用当前默认分。`/contest list all` 供超管查看包括结束场次在内的全部未删除比赛。
+`/set rating all 500` 会将所有已知用户重置为500，并持久保存当前Bot的新用户默认分；重启后仍生效，覆盖 `.env` 的初始值。已开始比赛的赛前快照及历史结算不变。榜单分数与名次合并显示为 `500 #3`，名次较小；五档过题数按 `IMP / HRD / MED / ESY / CHK` 排列。 人工改分有审计记录；省略数值时使用当前默认分。`/contest list all` 供超管查看包括结束场次在内的全部未删除比赛。
 
 ## 本地运行手册
 
@@ -710,7 +729,7 @@ AQ_INITIAL_RATING=500
 本项目由两个进程组成：
 
 - SnowLuma：负责接入 QQ 会话，把 QQ 消息转换成 OneBot V11 动作与事件，并提供 WebUI 管理入口。
-- NoneBot2：负责运行本项目的 Python 机器人逻辑，收到 `/ping`、`/giveup cf easy`、`/submit at check-in ...` 这类命令后返回结果。
+- NoneBot2：负责运行本项目的 Python 机器人逻辑，收到 `/ping`、`/giveup codeforces easy`、`/submit atcoder check-in ...` 这类命令后返回结果。
 
 也就是说，机器人 QQ 号不是登录到 NoneBot2 里，而是由 SnowLuma 接入 QQ 会话。NoneBot2 只需要和 SnowLuma 建立 OneBot V11 连接。
 

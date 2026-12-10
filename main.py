@@ -16,6 +16,25 @@ driver.register_adapter(OneBotV11Adapter)
 
 
 @driver.on_startup
+async def start_image_cache():
+    from bot.services.image_cache import start
+    start()
+
+
+@driver.on_shutdown
+async def stop_image_cache():
+    from bot.services.image_cache import stop
+    await stop()
+
+
+@nonebot.adapters.Bot.on_calling_api
+async def protect_upload_images(bot,api,data):
+    if api in {'send_msg','send_group_msg','send_private_msg'} and data.get('message') is not None:
+        from bot.services.image_cache import touch_message
+        touch_message(data['message'])
+
+
+@driver.on_startup
 async def ensure_problem_buffers() -> None:
     from bot.services.problem_startup import start_problem_startup
 
@@ -52,6 +71,11 @@ async def cleanup_bot_rank_record(bot) -> None:
             logger.info(f"Removed bot self_id {bot.self_id} from rank stats")
     except Exception:
         logger.exception("Unexpected failure while removing bot rank stats")
+    from bot.services.contest_play import import_finished_passes
+    try:
+        import_finished_passes(str(bot.self_id))
+    except Exception:
+        logger.exception('Could not import finalized contest ACs; will retry after reconnect')
 
 
 nonebot.load_from_toml("pyproject.toml")

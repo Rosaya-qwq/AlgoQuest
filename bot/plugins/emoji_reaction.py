@@ -1,4 +1,6 @@
 from __future__ import annotations
+from bot.services.commands import command_aliases
+
 
 from nonebot import on_command, on_message, on_notice
 from nonebot.adapters.onebot.v11 import Bot, Message, MessageEvent, NoticeEvent
@@ -28,7 +30,7 @@ __plugin_meta__ = PluginMetadata(
 )
 
 
-emoji_cmd = on_command("emoji", aliases={"贴表情"}, priority=4, block=True)
+emoji_cmd = on_command("emoji", aliases=command_aliases('emoji', '贴表情'),priority=4, block=True)
 auto_emoji = on_message(priority=20, block=False)
 emoji_like_notice = on_notice(priority=20, block=False)
 

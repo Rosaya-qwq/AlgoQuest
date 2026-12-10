@@ -1,4 +1,6 @@
 from __future__ import annotations
+from bot.services.commands import command_aliases
+
 
 from nonebot import on_command
 from nonebot.adapters.onebot.v11 import Event, Message
@@ -15,13 +17,13 @@ from bot.services.submission import remove_rank_user
 __plugin_meta__ = PluginMetadata(
     name="黑名单管理",
     description="管理员维护不能使用机器人指令的用户 uid。",
-    usage="/add <uid>\n/remove <uid>\n/del <uid>",
+    usage="/add <uid>\n/remove <uid>\n/delete <uid>",
 )
 
 
-add_cmd = on_command("add", aliases={"拉黑"}, priority=4, block=True)
-remove_cmd = on_command("remove", aliases={"移除黑名单"}, priority=4, block=True)
-del_cmd = on_command("del", aliases={"删除榜单"}, priority=4, block=True)
+add_cmd = on_command("add", aliases=command_aliases('add', '拉黑'),priority=4, block=True)
+remove_cmd = on_command("remove", aliases=command_aliases('remove', '移除黑名单'),priority=4, block=True)
+del_cmd = on_command("delete", aliases=command_aliases('delete', '删除榜单'),priority=4, block=True)
 
 
 @event_preprocessor
@@ -70,7 +72,7 @@ async def handle_del(event: Event, args: Message = CommandArg()) -> None:
 
     uid = normalize_uid(args.extract_plain_text())
     if uid is None:
-        await del_cmd.finish("用法：/del <uid>")
+        await del_cmd.finish("用法：/delete <uid>")
 
     changed = remove_rank_user(uid)
     if changed:

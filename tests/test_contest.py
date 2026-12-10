@@ -124,17 +124,16 @@ def test_submission_auto_enrolls_and_deadline_excludes_exact_end(game):
     assert row["received_at"]==game.spec.end_at-1
 
 
-def test_own_contest_quote_chain_only_and_duplicate_does_not_rejudge(game):
+def test_contest_quotes_are_disabled_and_duplicate_does_not_rejudge(game):
     start(game,"20000","20001")
-    submit(game,"20000",1,1300,"基础做法",verdict="INCOMPLETE")
-    _,_,text=submit(game,"20000",2,1350,"补充理由",reply=1,verdict="INCOMPLETE")
-    assert text=="基础做法\n\n补充理由"
-    row,_,text=submit(game,"20001",3,1400,"自己的新思路",reply=2)
-    assert text=="自己的新思路"
+    submit(game,"20000",1,1300,"完整做法",verdict="INCOMPLETE")
+    for uid in ["20000","20001"]:
+        with pytest.raises(store.ContestError,match="不支持引用"):
+            submit(game,uid,2,1350,"补充理由",reply=1,verdict="INCOMPLETE")
+    row,_,text=submit(game,"20001",3,1400,"自己的完整思路")
+    assert text=="自己的完整思路" and row['parent_id'] is None
     _,_,text=submit(game,"20001",3,1400,"重复桥接上报")
     assert text is None
-    with pytest.raises(store.ContestError):
-        submit(game,"20000",4,1500,"",index=2,reply=2)
 
 
 def test_ac_penalty_uses_receipt_time_prior_valid_rejections_and_ignores_unsolved(game):

@@ -78,7 +78,7 @@ def capture_matcher(monkeypatch, matcher):
 
 @pytest.mark.parametrize("group,model", [(None, PrivateMessageSentEvent), (30000, GroupMessageSentEvent)])
 def test_snowluma_sent_event_models_accept_missing_font(runtime, group, model):
-    outgoing = event(user=10000, target=20000, group=group, message="/init algo:enable", sent=True, with_font=False)
+    outgoing = event(user=10000, target=20000, group=group, message="/initialize algo:enable", sent=True, with_font=False)
     assert isinstance(outgoing, model)
     assert outgoing.font == 0
 
@@ -86,7 +86,7 @@ def test_snowluma_sent_event_models_accept_missing_font(runtime, group, model):
 @pytest.mark.parametrize("sent", [True, False])
 def test_bot_self_authorizes_recipient_only_and_permission_survives_reload(runtime, sent):
     client = bot()
-    outgoing = event(user=10000, target=20000, message="/init algo:enable", sent=sent)
+    outgoing = event(user=10000, target=20000, message="/initialize algo:enable", sent=sent)
     handle_self(runtime, client, outgoing)
     assert config.get_private_config("20000").algo_enabled
     assert config.get_private_config("20000").giveup_count == 1
@@ -97,14 +97,14 @@ def test_bot_self_authorizes_recipient_only_and_permission_survives_reload(runti
     assert set(saved["users"]) == {"20000"}
     call = client.call_api.call_args
     assert call.args == ("send_private_msg",) and call.kwargs["user_id"] == 20000
-    handle_self(runtime, client, event(user=10000, target=20000, message="/init algo:disable", sent=sent, message_id=2))
+    handle_self(runtime, client, event(user=10000, target=20000, message="/initialize algo:disable", sent=sent, message_id=2))
     assert not config.algo_enabled_for_event(event(user=20000))
 
 
 def test_self_account_can_update_group_configuration_partially(runtime):
     config.set_group_config("30000", GroupConfig(algo_enabled=True, rank_mode="all", giveup_count=4, emoji_enabled=True))
     client = bot()
-    handle_self(runtime, client, event(user=10000, group=30000, message="/init algo:disable", sent=True))
+    handle_self(runtime, client, event(user=10000, group=30000, message="/initialize algo:disable", sent=True))
     assert config.get_group_config("30000") == GroupConfig(rank_mode="all", giveup_count=4, emoji_enabled=True)
     assert client.call_api.call_args.args == ("send_group_msg",)
     assert client.call_api.call_args.kwargs["group_id"] == 30000
@@ -114,7 +114,7 @@ def test_self_account_can_update_group_configuration_partially(runtime):
 def test_regular_user_cannot_grant_permissions_or_become_superuser(runtime, monkeypatch):
     basic = importlib.import_module("bot.plugins.basic")
     capture_matcher(monkeypatch, basic.init_cmd)
-    ordinary = event(user=20000, target=20001, message="/init algo:enable")
+    ordinary = event(user=20000, target=20001, message="/initialize algo:enable")
     assert not can_manage_config(ordinary)
     asyncio.run(runtime.handle_self_config(bot(), ordinary))
     with pytest.raises(FinishedException):
@@ -145,17 +145,17 @@ def test_incoming_private_target_id_cannot_redirect_another_users_permission(run
 
 def test_missing_recipient_does_not_authorize_the_bot_or_send_to_someone_else(runtime):
     client = bot()
-    handle_self(runtime, client, event(user=10000, message="/init algo:enable", sent=True))
+    handle_self(runtime, client, event(user=10000, message="/initialize algo:enable", sent=True))
     assert not config.PRIVATE_CONFIG_PATH.exists()
     client.call_api.assert_not_called()
 
 
 def test_self_config_echo_cannot_loop_and_duplicate_events_are_ignored(runtime):
     client = bot()
-    query = event(user=10000, target=20000, message="/config", sent=True)
+    query = event(user=10000, target=20000, message="/configuration", sent=True)
     handle_self(runtime, client, query)
     reply = client.call_api.call_args.kwargs["message"]
-    assert reply.startswith("当前私聊") and "\n/init " in reply
+    assert reply.startswith("当前私聊") and "\n/initialize " in reply
     handle_self(runtime, client, event(user=10000, target=20000, message=reply, sent=True, message_id=2))
     handle_self(runtime, client, query)
     assert client.call_api.await_count == 1
@@ -185,7 +185,7 @@ def test_authorized_private_help_and_ping_are_not_gated_by_group_config(runtime,
     replies = capture_matcher(monkeypatch, basic.help_cmd)
     with pytest.raises(FinishedException):
         asyncio.run(basic.handle_help(bot(), incoming))
-    assert "/cur <cf|at>" in replies[0] and "群成员" not in replies[0]
+    assert "/current <codeforces|atcoder>" in replies[0] and "群成员" not in replies[0]
     assert "管理员命令" not in replies[0]
     pong = capture_matcher(monkeypatch, basic.ping_cmd)
     monkeypatch.setattr(basic, "ping_image", lambda: None)
@@ -285,7 +285,7 @@ def adapter_bot(monkeypatch, handler):
 
 def test_real_nonebot_event_pipeline_handles_self_sent_private_config(runtime, monkeypatch):
     client = adapter_bot(monkeypatch, lambda *args, **kwargs: {"message_id": 55})
-    outgoing = event(user=10000, target=20000, message="/init algo:enable", sent=True, with_font=False)
+    outgoing = event(user=10000, target=20000, message="/initialize algo:enable", sent=True, with_font=False)
     asyncio.run(client.handle_event(outgoing))
     assert config.get_private_config("20000").algo_enabled
     deliveries = [call for call in client.call_api.call_args_list if call.args == ("send_private_msg",)]

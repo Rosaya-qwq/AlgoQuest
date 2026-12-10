@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from nonebot import get_driver
-from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent, MessageEvent
+from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent, MessageEvent, PrivateMessageEvent
+import asyncio
 
 
 def get_event_user_id(event: Event) -> str | None:
@@ -51,3 +52,20 @@ async def is_group_admin(bot: Bot, event: Event) -> bool:
         return False
     role = str(info.get("role", "")) if isinstance(info, dict) else ""
     return role in {"owner", "admin"}
+
+
+async def is_administrator(bot: Bot,event: Event) -> bool:
+    """Private admin commands require an actual role in an enabled algo group."""
+    if is_superuser(event): return True
+    if isinstance(event,GroupMessageEvent): return await is_group_admin(bot,event)
+    if not isinstance(event,PrivateMessageEvent): return False
+    from bot.services.group_config import algo_group_ids
+    limit=asyncio.Semaphore(4)
+    async def check(gid):
+        async with limit:
+            try:
+                info=await asyncio.wait_for(bot.call_api('get_group_member_info',group_id=int(gid),user_id=event.user_id,no_cache=True),timeout=4)
+                return isinstance(info,dict) and info.get('role') in {'owner','admin'}
+            except Exception:
+                return False
+    return any(await asyncio.gather(*(check(gid) for gid in algo_group_ids())))

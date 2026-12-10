@@ -139,6 +139,33 @@ def record_submission_result(
     )
 
 
+def record_contest_passes(bot_id: str,cid: int,accepted: dict[str,list[dict]]) -> int:
+    """Import only finalized ACs, with the counters and dedupe ledger in one write."""
+    # A migration must not turn a malformed existing file into an empty file.
+    if USER_STATS_PATH.exists():
+        raw=json.loads(USER_STATS_PATH.read_text(encoding='utf-8'))
+        if not isinstance(raw,dict): raise ValueError('Invalid user statistics')
+        stats,_=_normalize_stats(raw)
+    else:
+        stats=_empty_stats()
+    added=0
+    for uid,items in accepted.items():
+        if not items: continue
+        user=stats.setdefault('users',{}).setdefault(str(uid),{})
+        ledger=user.setdefault('contest_passes',{})
+        for item in items:
+            key=f'{bot_id}:{cid}:{item["uid"]}'
+            if key in ledger: continue
+            source,difficulty=item['source'],item['difficulty']
+            counts=user.setdefault('source_solved_counts',{}).setdefault(source,{})
+            counts[difficulty]=_as_nonnegative_int(counts.get(difficulty))+1
+            ledger[key]={'source':source,'difficulty':difficulty,'problem':item['key']}
+            added+=1
+        _repair_user_rank_counts(user)
+    if added: _save_stats(stats)
+    return added
+
+
 def format_review_message(
     *,
     difficulty_key: str,
@@ -268,6 +295,8 @@ async def _deepseek_chat_for_submission(prompt: str, *, difficulty_key: str = ""
         "max_tokens": deepseek_judge_max_tokens(),
     }
     async with (contest_judge_limit() if profile=="contest" else deepseek_api_lock()):
+        from bot.services.judge_queue import mark_current
+        mark_current("判题中")
         async with httpx.AsyncClient(timeout=deepseek_timeout_seconds()) as client:
             for attempt in range(2):
                 response = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)

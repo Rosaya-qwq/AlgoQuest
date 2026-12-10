@@ -31,7 +31,7 @@ def booklet_html(record,documents) -> str:
     from bot.services.html_render import build_html
     name=html.escape(record["spec"].name)
     spec=record["spec"]
-    cover=f'<section class="cover"><h1>{name}</h1><p>{format_time(spec.start_at)}（北京时间）</p><p>{spec.duration} min · 共 {len(documents)} 题</p><p>私聊 /cur A 看题，/submit A 思路 提交。</p></section>'
+    cover=f'<section class="cover"><h1>{name}</h1><p>{format_time(spec.start_at)}（北京时间）</p><p>{spec.duration} min · 共 {len(documents)} 题</p><p>私聊 /current A 看题，/submit A 思路 提交。</p></section>'
     sections=[cover]
     for index,document in enumerate(documents,1):
         page=BeautifulSoup(build_html(title=problem_label(index)+" 题",blocks=document.statement_blocks,

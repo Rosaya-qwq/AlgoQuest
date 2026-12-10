@@ -266,10 +266,10 @@ def test_cur_does_not_enroll_and_rank_still_requires_explicit_id(plugin,game,mon
     start(game)
     png=game.tmp/"statement.png"
     monkeypatch.setattr(mod.problems,"render_problem",AsyncMock(return_value=SimpleNamespace(statement_image=str(png))))
-    asyncio.run(mod.try_cur(bot,incoming("/cur A"),"A"))
+    asyncio.run(mod.try_cur(bot,incoming("/current A"),"A"))
     assert not store.is_registered(game.cid,"101")
-    assert asyncio.run(mod.try_rank(bot,incoming("/rank"),"")) is False
-    assert asyncio.run(mod.try_rank(bot,incoming("/rank C000001"),"C000001")) is True
+    assert asyncio.run(mod.try_rank(bot,incoming("/ranklist"),"")) is False
+    assert asyncio.run(mod.try_rank(bot,incoming("/ranklist C000001"),"C000001")) is True
 
 
 def test_admin_set_rating_does_not_rewrite_started_contest_snapshot(plugin,game):
@@ -367,7 +367,7 @@ def test_real_command_handlers_route_contest_before_private_practice_permissions
         asyncio.run(sub.handle_submit(bot,incoming("/submit A outline"),Message("A outline")))
     assert mod.problems.judge_submission.await_count==1
     with pytest.raises(FinishedException):
-        asyncio.run(cur.handle_cur(bot,incoming("/cur A"),Message("A")))
+        asyncio.run(cur.handle_cur(bot,incoming("/current A"),Message("A")))
     assert mod.problems.render_problem.await_count==1
     with pytest.raises(FinishedException):
         asyncio.run(ranks.handle_rank(bot,incoming("/ranklist C000001"),Message("C000001")))
@@ -856,3 +856,61 @@ def test_caller_cancellation_is_not_swallowed_when_row_was_already_invalidated(p
     asyncio.run(run())
     assert verdicts(game.cid)[0]["verdict"]=="CANCELLED"
     assert not any(call.args[0].startswith("send_") for call in bot.call_api.call_args_list)
+
+
+def test_accepted_contest_tasks_only_enter_solved_counts_after_finalization(game,monkeypatch):
+    from bot.services import submission
+    record=start(game)
+    row=submit(game,101,1,1)
+    submit(game,102,2,2,verdict="WRONG_ANSWER")
+    assert submission.get_rank_entry_for_user('101') is None
+    end(game)
+    reveal_all(game)
+    board.mark_published(game.cid)
+    assert play.settle_contest(game.cid) is not None
+    assert submission.get_rank_entry_for_user('101') is None
+    play.finalize_settled_contest(game.cid)
+    entry=submission.get_rank_entry_for_user('101')
+    level=store.ordered_items(record,official=True)[0]['difficulty']
+    assert entry['total_solved']==1 and entry['difficulty_solved_counts'][level]==1
+    assert submission.get_rank_entry_for_user('102') is None
+    # Simulate a crash after the JSON write and before the SQLite acknowledgement.
+    with store.connection() as db:
+        db.execute('UPDATE contest_settlements SET solved_imported=0 WHERE contest_id=?',(game.cid,))
+    play.import_finished_passes('10000')
+    assert submission.get_rank_entry_for_user('101')['total_solved']==1
+    assert play.submission_text(row['id'])==''
+
+
+def test_contest_quote_is_rejected_before_registration_or_judging(plugin,game,monkeypatch):
+    mod,bot=plugin
+    start(game)
+    monkeypatch.setattr(mod,'reply_message_id',lambda event:123)
+    asyncio.run(mod.try_submit(bot,incoming('',mid=1),'A full solution'))
+    with store.connection() as db:
+        play._schema(db)
+        assert not db.execute('SELECT 1 FROM contest_submissions WHERE contest_id=?',(game.cid,)).fetchone()
+    mod.problems.judge_submission.assert_not_awaited()
+    assert '不支持引用' in str(bot.call_api.call_args.kwargs['message'])
+
+
+def test_live_contest_queue_records_letter_and_clears_after_cancellation(plugin,game,monkeypatch):
+    from bot.services import judge_queue
+    mod,bot=plugin
+    start(game)
+    monkeypatch.setattr(judge_queue,'_entries',{})
+    async def run():
+        entered=asyncio.Event()
+        async def judge(*args):
+            entered.set()
+            await asyncio.Event().wait()
+        monkeypatch.setattr(mod.problems,'judge_submission',judge)
+        task=asyncio.create_task(mod.try_submit(bot,incoming('',mid=1),'A full solution'))
+        await entered.wait()
+        entries=judge_queue.snapshot('10000')
+        assert len(entries)==1 and entries[0].target=='C000001 A'
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError): await task
+        await asyncio.sleep(0)
+        assert not judge_queue.snapshot('10000')
+    asyncio.run(run())

@@ -347,16 +347,20 @@ DIFFICULTY_ALIASES: dict[str, str] = {
     "check-in": "check-in",
     "checkin": "check-in",
     "check_in": "check-in",
-    "ci": "check-in",
+    "chk": "check-in",
     "签到": "check-in",
     "入门": "check-in",
     "easy": "easy",
+    "esy": "easy",
     "简单": "easy",
     "medium": "medium",
+    "med": "medium",
     "中等": "medium",
     "hard": "hard",
+    "hrd": "hard",
     "困难": "hard",
     "impossible": "impossible",
+    "imp": "impossible",
     "地狱": "impossible",
     "不可做": "impossible",
 }
@@ -473,12 +477,12 @@ def parse_source_difficulty_args(
 
 
 def difficulty_usage(command: str = "/giveup") -> str:
-    lines = [f"用法：{command} <cf|at> <难度>", "Codeforces 难度："]
+    lines = [f"用法：{command} <codeforces|atcoder> <难度>", "Codeforces 难度："]
     for difficulty in DIFFICULTIES.values():
-        lines.append(f"- cf {difficulty.key}: AQ Rating {difficulty.range_text}")
+        lines.append(f"- codeforces {difficulty.key}: AQ Rating {difficulty.range_text}")
     lines.append("AtCoder 难度：")
     for difficulty in ATCODER_DIFFICULTIES.values():
-        lines.append(f"- at {difficulty.key}: AQ Rating {difficulty.range_text}")
+        lines.append(f"- atcoder {difficulty.key}: AQ Rating {difficulty.range_text}")
     lines.append("中文别名：签到、简单、中等、困难、地狱")
     return "\n".join(lines)
 
@@ -3530,8 +3534,8 @@ def _read_rendered_problem(raw: Any) -> RenderedProblem | None:
             original_name=str(raw.get("original_name") or ""),
             url=str(raw["url"]),
             difficulty=str(raw["difficulty"]),
-            statement_image=str(_cached_statement_path(raw)),
-            samples_image=str(_cached_statement_path(raw)),
+            statement_image=str(_cached_statement_path(raw) or _restorable_statement_path(raw)),
+            samples_image=str(_cached_statement_path(raw) or _restorable_statement_path(raw)),
             generated_at=str(raw["generated_at"]),
             time_limit=str(raw.get("time_limit") or ""),
             memory_limit=str(raw.get("memory_limit") or ""),
@@ -3604,7 +3608,29 @@ def _cached_statement_path(raw: dict[str, Any]) -> Path | None:
 
 
 def _rendered_files_exist(raw: dict[str, Any]) -> bool:
-    return _cached_statement_path(raw) is not None
+    return bool(raw.get('statement_image')) and (_cached_statement_path(raw) is not None or bool(raw.get('statement_blocks') or raw.get('statement_text')))
+
+
+def _restorable_statement_path(raw: dict[str,Any]) -> Path:
+    path=Path(raw.get('statement_image') or 'combined.png')
+    if path.parent.is_dir(): return path
+    return _rendered_dir_for(str(raw.get('source') or 'cf'))/path.parent.name/path.name
+
+
+_image_locks: dict[str,asyncio.Lock]={}
+
+
+async def ensure_problem_image(problem: RenderedProblem) -> Path:
+    """Regenerate expired PNGs from semantic content, without fetching or AI."""
+    path=Path(problem.statement_image)
+    async with _image_locks.setdefault(str(path),asyncio.Lock()):
+        if not path.is_file():
+            from bot.services.html_render import build_html,render_html_to_png
+            blocks=problem.statement_blocks or [{'type':'paragraph','text':problem.statement_text}]
+            document=build_html(title='题目' if problem.anonymous else ('Codeforces Practice' if problem.source=='cf' else 'AtCoder Practice'),
+                blocks=blocks,meta_items=[*([] if problem.anonymous else [('难度',problem.difficulty)]),('时间',problem.time_limit),('空间',problem.memory_limit)])
+            await render_html_to_png(document,path)
+    return path
 
 
 def _load_json(path: Path) -> Any:

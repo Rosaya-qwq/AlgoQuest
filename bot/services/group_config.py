@@ -219,7 +219,7 @@ def init_args_to_config(args: InitConfigArgs) -> GroupConfig:
 
 def format_group_config(group_id: str | int | None, config: GroupConfig) -> str:
     return (
-        f"/init algo:{_format_enabled(config.algo_enabled)} "
+        f"/initialize algo:{_format_enabled(config.algo_enabled)} "
         f"rank:{config.rank_mode} "
         f"giveup:{config.giveup_count} "
         f"emoji:{_format_enabled(config.emoji_enabled)}"

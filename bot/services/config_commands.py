@@ -9,8 +9,8 @@ from bot.services.group_config import (
 )
 
 INIT_USAGE = (
-    "用法：/init algo:enable（只修改指定项）\n"
-    "完整配置：/init algo:enable rank:self giveup:2 emoji:disable\n"
+    "用法：/initialize algo:enable（只修改指定项）\n"
+    "完整配置：/initialize algo:enable rank:self giveup:2 emoji:disable\n"
     "支持 algo:enable|disable、rank:self|all、giveup:1-999、emoji:enable|disable。"
 )
 
@@ -38,5 +38,5 @@ def update_config_reply(event: Event, text: str) -> str:
 
 def show_config_reply(event: Event) -> str:
     # Keep a non-command first line. Otherwise a bridge reporting this outgoing
-    # message could execute the copyable /init line as a new self command.
+    # message could execute the copyable /initialize line as a new self command.
     return f"{config_label(event)}配置：\n" + format_group_config(group_id_from_event(event), config_for_event(event))

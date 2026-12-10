@@ -1,4 +1,6 @@
 from __future__ import annotations
+from bot.services.commands import command_aliases
+
 
 from pathlib import Path
 from typing import Any
@@ -18,11 +20,11 @@ from bot.services.submission import remove_rank_user
 __plugin_meta__ = PluginMetadata(
     name="排行榜",
     description="按 AQ Rating 降序排名，同分按 IMP/H/M/E/CI 过题数向量排序。",
-    usage="/rank",
+    usage="/ranklist",
 )
 
 
-rank_cmd = on_command("rank", aliases={"ranklist", "排行榜", "排名"}, priority=5, block=True)
+rank_cmd = on_command("ranklist", aliases=command_aliases('ranklist', '排行榜', '排名'),priority=5, block=True)
 
 
 @rank_cmd.handle()

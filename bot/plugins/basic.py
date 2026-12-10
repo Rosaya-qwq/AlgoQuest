@@ -1,3 +1,4 @@
+from bot.services.commands import command_aliases
 from nonebot import on_command, on_message
 from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageEvent
 from nonebot.params import CommandArg
@@ -14,21 +15,21 @@ from bot.services.group_config import (
 from bot.services.config_commands import INIT_USAGE, show_config_reply, update_config_reply
 from bot.services.problem_random import difficulty_usage
 from bot.services.help_text import admin_help_text, group_help_text
-from bot.services.permissions import can_manage_config, is_group_admin, is_superuser
+from bot.services.permissions import can_manage_config, is_group_admin, is_superuser, is_administrator
 from bot.services.ping import ping_image
 
 
 __plugin_meta__ = PluginMetadata(
     name="基础指令",
     description="查看帮助，看看机器人在不在。",
-    usage="/help\n/ping\n/giveup <cf|at> <难度>\n/cur <cf|at> <难度>\n/submit <cf|at> <难度> <题解描述>\n/rank",
+    usage="/help\n/ping\n/giveup <codeforces|atcoder> <难度>\n/current <codeforces|atcoder> <难度>\n/submit <codeforces|atcoder> <难度> <题解描述>\n/ranklist",
 )
 
 
-help_cmd = on_command("help", aliases={"帮助"}, priority=5, block=True)
-ping_cmd = on_command("ping", aliases={"状态"}, priority=5, block=True)
-init_cmd = on_command("init", aliases={"初始化"}, priority=4, block=True)
-config_cmd = on_command("config", aliases={"配置"}, priority=5, block=True)
+help_cmd = on_command("help", aliases=command_aliases('help', '帮助'),priority=5, block=True)
+ping_cmd = on_command("ping", aliases=command_aliases('ping', '状态'),priority=5, block=True)
+init_cmd = on_command("initialize", aliases=command_aliases('initialize', '初始化'),priority=4, block=True)
+config_cmd = on_command("configuration", aliases=command_aliases('configuration', '配置'),priority=5, block=True)
 
 
 def _is_status_message(event: Event) -> bool:
@@ -56,22 +57,20 @@ async def handle_status(bot: Bot, event: Event) -> None:
 
 @help_cmd.handle()
 async def handle_help(bot: Bot, event: Event) -> None:
-    superuser = is_superuser(event)
-    if not superuser and not bot_enabled_for_event(event):
+    from dataclasses import replace
+    superuser=is_superuser(event)
+    private=private_user_from_event(event) is not None
+    admin=superuser or (await is_administrator(bot,event) if private else await is_group_admin(bot,event))
+    if not superuser and not admin and not private and not bot_enabled_for_event(event):
         await help_cmd.finish()
-    config = config_for_event(event)
-    help_text = group_help_text(config, private=private_user_from_event(event) is not None)
+    config=config_for_event(event)
     if superuser:
-        help_text += "\n\n管理员命令：\n" + admin_help_text()
-    elif config.algo_enabled and await is_group_admin(bot, event):
-        help_text += (
-            "\n\n群管理命令：\n"
-            "/giveup <cf|at> <难度> - 直接放弃这题，换下一题\n"
-            "/pass <cf|at> <难度> - 引用用户提交，直接判过\n"
-            "/rank - 看所有人的排名"
-        )
+        config=replace(config,algo_enabled=True,emoji_enabled=True)
+    help_text=group_help_text(config,private=private)
+    if admin:
+        help_text+='\n\n'+('超级管理员命令：' if superuser else '管理员命令：')+'\n'+admin_help_text(superuser=superuser)
     if config.algo_enabled:
-        help_text += "\n\n" + difficulty_usage()
+        help_text+='\n\n'+difficulty_usage()
     await help_cmd.finish(help_text)
 
 

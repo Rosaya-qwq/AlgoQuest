@@ -1,5 +1,6 @@
 """Contest commands, private judging and persistent public contest lifecycle."""
 from __future__ import annotations
+from bot.services.commands import command_aliases
 
 import asyncio
 import inspect
@@ -27,9 +28,9 @@ from bot.services.message_refs import reply_message_id
 from bot.services.permissions import is_superuser
 
 __plugin_meta__=PluginMetadata(name="比赛",description="私聊交思路，群内看ACM榜和比赛通知。",usage="/contest help")
-contest_cmd=on_command("contest",priority=4,block=True)
-rating_cmd=on_command("rating",priority=4,block=True)
-set_cmd=on_command("set",priority=4,block=True)
+contest_cmd=on_command("contest", aliases=command_aliases('contest'),priority=4,block=True)
+rating_cmd=on_command("rating", aliases=command_aliases('rating'),priority=4,block=True)
+set_cmd=on_command("set", aliases=command_aliases('set'),priority=4,block=True)
 _jobs: dict[int,asyncio.Task]={}
 _runtime_jobs: dict[int,asyncio.Task]={}
 _pdf_jobs: dict[int,asyncio.Task]={}
@@ -253,12 +254,20 @@ def _cancel_judges(cid: int,*,user_id: str|None=None,ids=None):
 
 
 async def _run_judge(row,item,text):
+    from bot.services import judge_queue
+    record=store.get_contest(row['contest_id'],include_deleted=True)
+    index=next(i for i,value in enumerate(store.ordered_items(record,official=True),1) if value['uid']==item['uid'])
+    token=judge_queue.enter(record['bot_id'],row['user_id'],f"{store.contest_id(record)} {problem_label(index)}")
     sid=row["id"]
     outcome=asyncio.get_running_loop().create_future()
-    task=asyncio.create_task(_judge(row,item,text))
+    async def perform():
+        with judge_queue.bind(token):
+            return await _judge(row,item,text)
+    task=asyncio.create_task(perform())
     _judge_jobs[sid]=task
     _judge_rows[sid]=row
     def done(completed):
+        judge_queue.leave(token)
         if _judge_jobs.get(sid) is completed:
             _judge_jobs.pop(sid,None)
             _judge_rows.pop(sid,None)
@@ -293,6 +302,8 @@ async def _run_judge(row,item,text):
 async def _judge(row,item,text):
     try:
         async with _user_locks.setdefault((row["contest_id"],row["user_id"]),asyncio.Lock()):
+            from bot.services.judge_queue import mark_current
+            mark_current('准备判题')
             if not play.submission_can_judge(row["id"]):
                 return None
             try:
@@ -322,7 +333,7 @@ def _contest_command(text: str) -> bool:
 def _resolve_args(bot_id: str,text: str,*,received_at: int|None=None):
     parts=text.split(maxsplit=2)
     if not parts:
-        raise store.ContestError("私聊 /submit A 思路 交题，/cur A 看题。")
+        raise store.ContestError("私聊 /submit A 思路 交题，/current A 看题。")
     if _looks_id(parts[0]):
         if len(parts)<2:
             raise store.ContestError("私聊 /submit 比赛ID A 思路，或当前比赛直接 /submit A 思路。")
@@ -351,8 +362,6 @@ async def try_submit(bot,event,text: str) -> bool:
         cid=record["id"]
         if record["status"]!="running" or not record["start_at"]<=received<record["end_at"]:
             raise store.ContestError("现在不在这场比赛的提交时间内。")
-        if not solution.strip() and reply_message_id(event) is None:
-            raise store.ContestError("私聊 /submit A 解题思路 提交，也可以引用自己的同题提交补充。")
         if isinstance(event,GroupMessageEvent):
             count,inserted=store.group_submission(cid,bot_id=str(bot.self_id),user_id=str(event.user_id),
                 group_id=str(event.group_id),message_id=str(event.message_id),received_at=received)
@@ -366,11 +375,15 @@ async def try_submit(bot,event,text: str) -> bool:
             return True
         if not isinstance(event,PrivateMessageEvent):
             return True
+        if reply_message_id(event) is not None:
+            raise store.ContestError('比赛不支持引用提交，把完整思路写在这次 /submit 后面。')
+        if not solution.strip():
+            raise store.ContestError('私聊 /submit A 完整解题思路 提交，比赛不支持引用补充。')
         from bot.services.user_names import remember_user_name
         name=getattr(event.sender,"nickname",None) or str(event.user_id)
         remember_user_name(str(bot.self_id),str(event.user_id),name)
         row,item,combined=play.begin_submission(cid,index,bot_id=str(bot.self_id),user_id=str(event.user_id),
-            message_id=event.message_id,solution=solution,received_at=received,reply_id=reply_message_id(event),display_name=name)
+            message_id=event.message_id,solution=solution,received_at=received,display_name=name)
         if combined is None:
             if row["verdict"] not in {"PENDING","CANCELLED"}:
                 result=problems.ContestJudgeResult(row["verdict"],row["verdict"]=="ACCEPTED")
@@ -396,11 +409,11 @@ async def try_cur(bot,event,text: str) -> bool:
     _remember_route(bot,event)
     try:
         if not isinstance(event,PrivateMessageEvent):
-            await _event_text(bot,event,"比赛看题请私聊 /cur A，整合PDF在群文件 contest 文件夹。")
+            await _event_text(bot,event,"比赛看题请私聊 /current A，整合PDF在群文件 contest 文件夹。")
             return True
         record,index,extra=_resolve_args(str(bot.self_id),text)
         if extra.strip():
-            raise store.ContestError("看题用 /cur A，或 /cur 比赛ID A。")
+            raise store.ContestError("看题用 /current A，或 /current 比赛ID A。")
         play.participant_contest(record["id"],bot_id=str(bot.self_id),user_id=str(event.user_id))
         rendered=await problems.render_problem(record["id"],play._problem(record,index))
         route=store.private_group(str(bot.self_id),str(event.user_id))
@@ -479,8 +492,8 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
     try:
         if not text or text.lower()=="help":
             answer=contest_help() if admin else (
-                "/contest list 看赛程\n/cur A 私聊看当前比赛题目\n/submit A 思路 私聊提交，提交即参赛\n"
-                "/rank 比赛ID 或 /ranklist 比赛ID 看榜\n/rating 看自己的AQ Rating\n比赛中只返回最终判定，不给提示。")
+                "/contest list 看赛程\n/current A 私聊看当前比赛题目\n/submit A 思路 私聊提交，提交即参赛\n"
+                "/ranklist 比赛ID 看榜\n/rating 看自己的AQ Rating\n比赛中只返回最终判定，不给提示。")
             await _private_text(bot,uid,answer)
         elif parts[0].lower()=="join" and len(parts)==2:
             record=store.get_contest(store.resolve_id(parts[1],bot_id=str(bot.self_id)),bot_id=str(bot.self_id))
@@ -568,7 +581,7 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
             else:
                 record=store.get_contest(cid,bot_id=str(bot.self_id))
                 await _private_text(bot,uid,f"{record['spec'].name} · {store.contest_code(cid)}\n"
-                    f"共{len(record['items'])}题，{record['spec'].duration}min。开赛后私聊 /cur A 看题、/submit A 思路 提交。")
+                    f"共{len(record['items'])}题，{record['spec'].duration}min。开赛后私聊 /current A 看题、/submit A 思路 提交。")
         else:
             raise store.ContestError("命令没读懂，发 /contest help 看一下。")
     except FinishedException:
@@ -635,7 +648,7 @@ async def _pdf_to_groups(bot,record,groups):
         _retry_after[(cid,"pdf-build")]=time.monotonic()+30
         logger.warning(f"Contest PDF failed ({type(exc).__name__})")
         if not play.delivery_sent(cid,"pdf-error",record["creator_id"]):
-            await _private_text(bot,record["creator_id"],f"{store.contest_code(cid)} 的PDF还没生成好，会自动重试；选手仍可私聊 /cur A 看题。")
+            await _private_text(bot,record["creator_id"],f"{store.contest_code(cid)} 的PDF还没生成好，会自动重试；选手仍可私聊 /current A 看题。")
             play.mark_delivery(cid,"pdf-error",record["creator_id"])
         return
     for gid in pending:

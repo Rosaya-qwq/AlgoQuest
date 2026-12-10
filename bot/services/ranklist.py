@@ -293,7 +293,7 @@ def _difficulty_label(key: str) -> str:
     return {
         "check-in": "CHK",
         "easy": "ESY",
-        "medium": "MID",
+        "medium": "MED",
         "hard": "HRD",
         "impossible": "IMP",
     }[key]

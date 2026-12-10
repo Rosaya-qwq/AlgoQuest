@@ -1,7 +1,10 @@
 from __future__ import annotations
+from bot.services.commands import command_aliases
+
 
 import asyncio
 import sqlite3
+from bot.services import judge_queue
 
 from nonebot import on_command
 from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent, Message, MessageEvent, MessageSegment
@@ -33,12 +36,12 @@ from bot.services.submission import (
 __plugin_meta__ = PluginMetadata(
     name="题解提交评审",
     description="用 AI 评审当前题的解题思路，并记录解题数。",
-    usage="/submit cf easy 我的做法是...；可引用自己的同题提交补充思路",
+    usage="/submit codeforces easy 我的做法是...；可引用自己的同题提交补充思路",
 )
 
 
-submit_cmd = on_command("submit", aliases={"提交", "判题"}, priority=5, block=True)
-pass_cmd = on_command("pass", aliases={"通过"}, priority=5, block=True)
+submit_cmd = on_command("submit", aliases=command_aliases('submit', '提交', '判题'),priority=5, block=True)
+pass_cmd = on_command("pass", aliases=command_aliases('pass', '通过'),priority=5, block=True)
 
 _QUEUE_KEYS = [
     f"{source}:{key}"
@@ -70,6 +73,7 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
         await submit_cmd.finish(_submit_usage())
     queue_key = _queue_key(source, difficulty_key)
     sequence = await _reserve_submit_turn(queue_key)
+    queue_token=judge_queue.enter(str(bot.self_id),user_id,f"{'codeforces' if source=='cf' else 'atcoder'} {difficulty_key}")
     next_problem = None
     refresh_error: Exception | None = None
     try:
@@ -106,15 +110,17 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
         notices.append("前面还有提交在判，排到你会继续。" if queued else "收到，正在判。")
         await submit_cmd.send(reply_prefix + MessageSegment.text("\n".join(notices)))
         await _wait_submit_turn(queue_key, sequence)
+        judge_queue.update(queue_token,'准备判题')
         try:
-            review = await review_submission(
-                problem=problem,
-                problem_statement=problem_statement,
-                user_solution=solution,
-                tutorial_text=read_problem_tutorial(problem),
-                tutorial_url=problem.tutorial_url,
-                difficulty_key=difficulty_key,
-            )
+            with judge_queue.bind(queue_token):
+                review = await review_submission(
+                    problem=problem,
+                    problem_statement=problem_statement,
+                    user_solution=solution,
+                    tutorial_text=read_problem_tutorial(problem),
+                    tutorial_url=problem.tutorial_url,
+                    difficulty_key=difficulty_key,
+                )
             snapshot_key = problem_snapshot_key(difficulty_key, problem, source=source)
             first_blood = snapshot_key not in _first_blood_snapshot_keys
             submission_update = record_submission_result(
@@ -122,6 +128,7 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
                 problem=problem, review=review,
             )
             if review.accepted and first_blood:
+                judge_queue.update(queue_token,'更新题目')
                 _first_blood_snapshot_keys.add(snapshot_key)
                 try:
                     next_problem = await advance_problem(difficulty_key, source=source)
@@ -156,8 +163,9 @@ async def handle_submit(bot: Bot, event: Event, args: Message = CommandArg()) ->
                 await send_problem_image(bot, event, next_problem)
             except Exception:
                 logger.exception("Failed to send next problem image after first blood submit")
-                await submit_cmd.finish("这题已经过了，但下一题的图片没发出来，用 /cur 再看一下。")
+                await submit_cmd.finish("这题已经过了，但下一题的图片没发出来，用 /current 再看一下。")
     finally:
+        judge_queue.leave(queue_token)
         await _leave_submit_turn(queue_key, sequence)
 
     await submit_cmd.finish()
@@ -171,9 +179,9 @@ async def handle_pass(bot: Bot, event: Event, args: Message = CommandArg()) -> N
 
     source, difficulty_key, extra_arg = parse_submit_args(args.extract_plain_text())
     if source is None or difficulty_key is None:
-        await pass_cmd.finish("引用要通过的提交，再发 /pass <cf|at> <难度>\n\n" + difficulty_usage("/pass"))
+        await pass_cmd.finish("引用要通过的提交，再发 /pass <codeforces|atcoder> <难度>\n\n" + difficulty_usage("/pass"))
     if extra_arg.strip():
-        await pass_cmd.finish("引用要通过的提交，再发 /pass <cf|at> <难度>，不用填 uid。")
+        await pass_cmd.finish("引用要通过的提交，再发 /pass <codeforces|atcoder> <难度>，不用填 uid。")
     if not _has_reply(event):
         await pass_cmd.finish("先引用要通过的那条提交，再发 /pass，不用填 uid。")
 
@@ -312,8 +320,8 @@ def _reply_to_event(event: Event) -> Message:
 
 def _submit_usage() -> str:
     return (
-        "用法：/submit <cf|at> <难度> <思路>\n"
-        "例如：/submit cf easy 我先排序，然后用双指针维护...\n"
+        "用法：/submit <codeforces|atcoder> <难度> <思路>\n"
+        "例如：/submit codeforces easy 我先排序，然后用双指针维护...\n"
         "补充思路可以引用自己这道题之前的提交，支持链式引用。\n\n"
         + difficulty_usage()
     )

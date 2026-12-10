@@ -54,8 +54,8 @@ def test_format_group_config() -> None:
     config = GroupConfig(algo_enabled=True, rank_mode="all", giveup_count=4, emoji_enabled=True)
     text = format_group_config("100", config)
 
-    assert text == "/init algo:enable rank:all giveup:4 emoji:enable"
-    assert init_args_to_config(parse_init_config_args(text.removeprefix("/init "))) == config
+    assert text == "/initialize algo:enable rank:all giveup:4 emoji:enable"
+    assert init_args_to_config(parse_init_config_args(text.removeprefix("/initialize "))) == config
 
 
 def test_removed_feature_in_old_group_config_is_ignored(monkeypatch, tmp_path: Path) -> None:

@@ -1,4 +1,6 @@
 from __future__ import annotations
+from bot.services.commands import command_aliases
+
 
 import asyncio
 import sqlite3
@@ -30,11 +32,11 @@ from bot.services.permissions import get_event_user_id, is_group_admin, is_super
 __plugin_meta__ = PluginMetadata(
     name="随机算法题",
     description="按难度随机 Codeforces / AtCoder 题目，渲染题面和样例 PNG 后发送。",
-    usage="/giveup cf easy",
+    usage="/giveup codeforces easy",
 )
 
-giveup_cmd = on_command("giveup", aliases={"放弃", "random", "随机题"}, priority=5, block=True)
-cur_cmd = on_command("cur", aliases={"当前题"}, priority=5, block=True)
+giveup_cmd = on_command("giveup", aliases=command_aliases('giveup', '放弃', '随机题'),priority=5, block=True)
+cur_cmd = on_command("current", aliases=command_aliases('current', '当前题'),priority=5, block=True)
 
 # Per-difficulty lock to prevent concurrent renders racing.
 _busy_locks: dict[str, asyncio.Lock] = {
@@ -136,7 +138,7 @@ async def handle_cur(bot: Bot, event: Event, args: Message = CommandArg()) -> No
 
     source, difficulty_key, _ = parse_source_difficulty_args(args.extract_plain_text(), require_source=True)
     if source is None or difficulty_key is None:
-        await cur_cmd.finish("用法：/cur <cf|at> <难度>\n\n" + difficulty_usage())
+        await cur_cmd.finish("用法：/current <codeforces|atcoder> <难度>\n\n" + difficulty_usage())
 
     problem = get_current_problem(difficulty_key, source=source)
     if problem is None:
@@ -194,6 +196,8 @@ async def send_problem_image(
     problem: RenderedProblem,
 ) -> None:
     """Send a single merged image containing both statement and samples."""
+    from bot.services.problem_random import ensure_problem_image
+    await ensure_problem_image(problem)
     await bot.send(
         event,
         Message(

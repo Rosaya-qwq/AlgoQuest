@@ -64,13 +64,13 @@
 - `contest_store.py`：SQLite、唯一比赛名、自动 ID、管理员选中/增删/重试；管理员列表为文字并按 AQ 难度排序。开始时仅洗牌一次、快照赛前 Rating；墙钟到开赛时间即锁配置，不等轮询。
 - `contest_problems.py`：CF/AT 随机混选，仅 AQ 参与分组。有分题统一固定映射，无分题才进行内容估值。准备完整题面后才置 scheduled，比赛素材隔离于练习清理目录，比赛题目难度固定。
 - `bot/plugins/contest.py`、`contest_play.py` 包含报名/私聊提交/结算完整流程。用户已要求继续实现完整Contest流程，包含默认15min封榜、群公告/PDF、无ID提交、ACM滚榜和改分。不得启动真实 Bot 或给 QQ 联系人发测试消息。
-- 后续要求：选手只能私聊报名和交题；宽松判题，只返回最终 AC/未通过/暂未判定，不给提示；自己的同题同场链式引用；收件时刻计罚时，未通过不计罚时；不确定结果阻断结算并可重判；结算严格幂等，采用CF式评级，原文在最终结算持久化后清理。
+- 后续要求：选手只能私聊报名和交题；宽松判题，只返回最终 AC/未通过/暂未判定，不给提示；比赛不支持新引用提交，每次只判本次正文；收件时刻计罚时，未通过不计罚时；不确定结果阻断结算并可重判；结算严格幂等，采用CF式评级，原文在最终结算持久化后清理。
 - 数据在 data/contests/contests.sqlite3 与 data/aq_rating/ratings.sqlite3，不可混入会清理 Rating 的练习 users.json。改动跑 tests/test_contest.py、tests/test_rating.py 和全套 pytest；模拟仅用临时库/模拟输出，不修改真实选手数据。
 
 ### Contest 完整流程（2026-12-10更新）
 
 - contest_store.py为每场分配永不复用的内部id，public_id对外显示C000001。用户删除可结束场次；回收最小空闲public_id，但旧记录/结算不挪用。外部输入由resolve_id解析到内部id，任务、资产、提交、审计使用内部id。deletion_target按Bot/作者/消息ID去重，重发旧删除命令不能删掉复用编号的新场。/contest list all限超管，包含已结束的未删除比赛。
-- 两场正式答题时段至少间隔30分钟；不自动延迟公告时间来等滚榜。建赛默认60min/罚5min/最后15min封榜（短赛取min，0不封）；CF/AT按AQ固定映射混选。管理员题单文字排序；开赛一次性随机正式顺序A-Z/a-z，私聊/cur A、/submit A 思路，无需init。群内交题@提醒，第二次DQ，重复事件幂等。
+- 两场正式答题时段至少间隔30分钟；不自动延迟公告时间来等滚榜。建赛默认60min/罚5min/最后15min封榜（短赛取min，0不封）；CF/AT按AQ固定映射混选。管理员题单文字排序；开赛一次性随机正式顺序A-Z/a-z，私聊/current A、/submit A 思路，无需init。群内交题@提醒，第二次DQ，重复事件幂等。
 - prepare_problem只准备语义正文/样例/原题插图，不先渲染PNG。比赛资产隔离在contests/assets；私聊cur按正式字母渲染匿名statement-v2.png，去掉题源、难度、模型页脚。contest_booklet.py把所有正文直接排为一份A4 HTML并输出booklet-v2.pdf，公式用缓存MathJax SVG，文字可选取；仅题目原有插图为位图，不拼接整张题面截图。旧缓存正文可升级，旧v1 PDF不作为新版本命中。
 - 群文件contest/比赛名称.pdf上传记录file_id/busid/folder；删除比赛后台删除对应群PDF及本地booklets目录。新文件按精确ID删除，旧无ID文件需上传时间及实际PDF内容hash匹配，避免误删重名新文件；清本地PDF前持久化hash供重试。删除失败有持久化退避和创建者告警，不因单群失败卡住其他比赛。
 - contest_board.py保持ACM冻结/持久化滚榜：+0表示无失败的AC，未AC罚时0；隐藏提交只显示?N。滚榜仍是文字、每条至少5s，从榜尾逐步揭晓；最终榜和Rating结算改图片，由contest_render.py经共享HTML渲染器生成彩色表格，昵称从user_names获取。去掉ACM规则行和符号说明段。
@@ -90,10 +90,10 @@
 
 ### 会话配置与提醒
 
-- `bot/plugins/session_admin.py`：处理 Bot 自身发出的 `/init`、`/config`，其他自身消息直接忽略，防止回环。群内明确 @Bot 时私聊通知所有超管。
+- `bot/plugins/session_admin.py`：处理 Bot 自身发出的 `/initialize`、`/configuration`，其他自身消息直接忽略，防止回环。群内明确 @Bot 时私聊通知所有超管。
 - `bot/services/self_events.py`：注册 OneBot `message_sent` 私聊/群聊模型；SnowLuma 自发事件可不含 font。私聊必须从 target_id 取被授权者，不能用 Bot 自己的 user_id。
-- `bot/services/group_config.py`：保留 groups.json，私聊权限独立保存至同目录 private.json；所有功能开关通过 config_for_event 选择会话。部分 `/init` 保留未指定字段，私聊默认放弃票数 1。
-- `bot/services/config_commands.py`：群与私聊共用配置回复逻辑。`/config` 回复必须以说明文字开头，不能直接以 `/init` 开头，否则开启自身上报后会把回复当作管理命令。
+- `bot/services/group_config.py`：保留 groups.json，私聊权限独立保存至同目录 private.json；所有功能开关通过 config_for_event 选择会话。部分 `/initialize` 保留未指定字段，私聊默认放弃票数 1。
+- `bot/services/config_commands.py`：群与私聊共用配置回复逻辑。`/configuration` 回复必须以说明文字开头，不能直接以 `/initialize` 开头，否则开启自身上报后会把回复当作管理命令。
 - `bot/services/mention_notifications.py`：使用 original_message 读取被适配器移除的真实 @ 段，按 Bot/群/消息 ID 去重，逐个发送私信；不要把普通私聊授权当作超管身份。
 - 新功能需在 SnowLuma 的 WS 客户端开启 reportSelfMessage。改动后跑 tests/test_session_admin.py、tests/test_group_config.py、tests/test_basic_help.py，测试不得给真实 QQ 联系人发消息。
 
@@ -118,3 +118,10 @@
 - 外部调用（DeepSeek、OJ 抓取）一律走 service 层并可配置超时；不要在插件里直接发 HTTP。
 - 不要把 API Key、带 token 的图片链接写进日志、聊天或仓库。
 - `.env` 不入 Git；新增配置项同时更新 `.env.example` 和 README。
+
+## 2026-12-10 队列、赛后过题和缓存
+
+- /queue仅超管私聊可查，judge_queue只留活跃任务元信息，练习finally/比赛done callback移除。模型锁前显示准备/等待，实际AI槽位后才标判题中。权限不可回退给普通群管理员。
+- 正式命令集中commands.py，至少三字母无歧义前缀；current/ranklist/initialize/configuration/delete为完整用法。难度缩写chk/esy/med/hrd/imp，图中MED替换MID，旧ci/mid/单字母不用。self_events同步使用matches_command避免自身配置失效。/help三权限层，超管才显示queue与全局改分/建赛配置。
+- 比赛begin_submission与插件两层拒绝reply_id，新提交parent_id恒空；旧链仅供已存记录恢复。finalize_settled_contest调用submission.record_contest_passes，把AC按题源/难度加至users.json。contest_passes台账与计数同次原子保存，SQLite solved_imported最后确认；重试幂等，不能赛中加分或改比赛结果。Bot连接补入已结算历史AC。测试必须隔离USER_STATS_PATH。
+- image_cache每60s清理生成PNG（默认TTL300s）及参考图（1d），总上限256MiB且保留最近30s上传图；只删限定目录中的图片，不跟随符号链接，不碰source/、PDF、JSON正文或数据库。主程序API发送前touch图保护上传；get_current保留语义元数据，send_problem_image通过ensure_problem_image离线恢复过期PNG，不能因清图重新抓题/调用AI。维护不把缺少可重建PNG当成缺题。

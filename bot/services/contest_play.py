@@ -20,6 +20,8 @@ def _schema(db):
         UNIQUE(contest_id,user_id,message_id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS contest_settlements(
         contest_id INTEGER PRIMARY KEY,results TEXT NOT NULL,calibrated INTEGER NOT NULL DEFAULT 0)""")
+    if 'solved_imported' not in {row['name'] for row in db.execute('PRAGMA table_info(contest_settlements)')}:
+        db.execute('ALTER TABLE contest_settlements ADD COLUMN solved_imported INTEGER NOT NULL DEFAULT 0')
     db.execute("CREATE INDEX IF NOT EXISTS contest_submission_results ON contest_submissions(contest_id,user_id,problem_uid,received_at,id)")
 
 
@@ -51,6 +53,8 @@ def begin_submission(
         if disqualified(db,cid,user_id):
             raise ContestError("你已从这场比赛除名。")
         item=_problem(record,index)
+        if reply_id is not None:
+            raise ContestError('比赛不支持引用提交，每次请写完整思路。')
         existing=db.execute("SELECT * FROM contest_submissions WHERE contest_id=? AND user_id=? AND message_id=?",
                             (cid,str(user_id),str(message_id))).fetchone()
         if existing:
@@ -58,30 +62,13 @@ def begin_submission(
         if db.execute("SELECT 1 FROM contest_submissions WHERE contest_id=? AND user_id=? AND problem_uid=? AND verdict='ACCEPTED'",
                       (cid,str(user_id),item["uid"])).fetchone():
             raise ContestError("这题已经过了。")
-        chain=[]
-        parent=str(reply_id) if reply_id is not None else None
-        visited=set()
-        current=parent
-        invalid=False
-        while current is not None:
-            if current in visited or len(visited)>=MAX_CHAIN_LENGTH-1:
-                raise ContestError("引用链太长或绕回去了，整理成一条再交。")
-            visited.add(current)
-            row=db.execute("""SELECT * FROM contest_submissions WHERE contest_id=? AND user_id=?
-                AND message_id=? AND problem_uid=?""",(cid,str(user_id),current,item["uid"])).fetchone()
-            if row is None:
-                invalid=True
-                chain=[]
-                parent=None
-                break
-            chain.append(row["solution"])
-            current=row["parent_id"]
+        parent=None
         solution=solution.strip()
-        combined="\n\n".join([part for part in [*reversed(chain),solution] if part.strip()])
+        combined=solution
         if not combined:
-            raise ContestError("没有可判的提交内容，引用必须是自己这场比赛这道题的提交。")
+            raise ContestError("这次没写提交内容，请在 /submit 后直接写完整思路。")
         if len(combined)>MAX_TEXT_CHARS:
-            raise ContestError("合并后的提交太长了，整理到48000字以内再交。")
+            raise ContestError("提交太长了，整理到48000字以内再交。")
         snapshot=db.execute("SELECT rating FROM contest_rating_snapshots WHERE contest_id=? AND user_id=?",(cid,str(user_id))).fetchone()
         pre_rating=snapshot["rating"] if snapshot is not None else record["initial_rating"]
         db.execute("INSERT OR IGNORE INTO registrations VALUES(?,?,?,?)",(cid,str(user_id),received_at,pre_rating))
@@ -220,14 +207,31 @@ def finalize_settled_contest(cid: int):
     with connection() as db:
         _schema(db)
         row=db.execute("SELECT * FROM contest_settlements WHERE contest_id=?",(cid,)).fetchone()
-        if row is None or row["calibrated"]:
+        if row is None or (row["calibrated"] and row['solved_imported']):
             return
+        record=_get(db,cid,include_deleted=True)
+        accepted={}
+        if not row['solved_imported']:
+            for uid in json.loads(row['results']):
+                results,_=_results_for_user(db,record,uid)
+                accepted[uid]=[item for item in record['items'] if results[item['uid']].accepted]
+    from bot.services.submission import record_contest_passes
+    record_contest_passes(record['bot_id'],cid,accepted)
+    with connection() as db:
+        _schema(db)
         # Keep the prototype column as an idempotent cleanup flag.
-        db.execute("UPDATE contest_settlements SET calibrated=1 WHERE contest_id=?",(cid,))
+        db.execute("UPDATE contest_settlements SET calibrated=1,solved_imported=1 WHERE contest_id=?",(cid,))
         db.execute("UPDATE contest_submissions SET solution='' WHERE contest_id=?",(cid,))
 
 
 calibrate_settled_contest = finalize_settled_contest
+
+
+def import_finished_passes(bot_id: str):
+    with connection() as db:
+        _schema(db)
+        ids=[row[0] for row in db.execute('SELECT s.contest_id FROM contest_settlements s JOIN contests c ON c.id=s.contest_id WHERE c.bot_id=? AND s.solved_imported=0',(str(bot_id),))]
+    for cid in ids: finalize_settled_contest(cid)
 
 
 def ended_contests(bot_id: str):

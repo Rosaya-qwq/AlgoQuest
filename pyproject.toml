@@ -29,6 +29,7 @@ include = ["bot*"]
 plugins = [
     "bot.plugins.session_admin",
     "bot.plugins.contest",
+    "bot.plugins.queue",
     "bot.plugins.basic",
     "bot.plugins.problem_random",
     "bot.plugins.submission",
