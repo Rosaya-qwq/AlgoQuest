@@ -81,8 +81,7 @@ async def review_submission(
 ) -> SubmissionReview:
     if profile not in {"practice", "contest"}:
         raise ValueError("Unknown judging profile")
-    from bot.services.ai_router import ai_available
-    if not ai_available():
+    if not _config("DEEPSEEK_API_KEY").strip():
         raise RuntimeError("未配置可用的 AI 判题服务。")
 
     from bot.services.tutorials import problem_reference
@@ -245,16 +244,12 @@ def problem_snapshot_key(difficulty_key: str, problem: RenderedProblem, source: 
 
 
 async def _chat_for_submission(prompt: str, *, difficulty_key: str = "", profile: str = "practice") -> str:
-    from bot.services.ai_router import route_completion
-    return await route_completion(kind="judge",system=_SUBMISSION_SYSTEM_PROMPT +
-        (_CONTEST_REVIEW_POLICY if profile=="contest" else ""),prompt=prompt,json_output=True,
-        fallback=lambda: _deepseek_chat_for_submission(prompt,difficulty_key=difficulty_key,profile=profile))
-
+    return await _deepseek_chat_for_submission(prompt,difficulty_key=difficulty_key,profile=profile)
 
 async def _deepseek_chat_for_submission(prompt: str, *, difficulty_key: str = "", profile: str = "practice") -> str:
     api_key = _config("DEEPSEEK_API_KEY")
     if not api_key:
-        raise RuntimeError("GPT 不可用且未配置 DEEPSEEK_API_KEY。")
+        raise RuntimeError("未配置 DEEPSEEK_API_KEY。")
     base_url = deepseek_base_url()
     model = deepseek_model_for("judge", difficulty_key, DEFAULT_SUBMISSION_MODEL)
     headers = {

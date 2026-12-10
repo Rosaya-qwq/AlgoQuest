@@ -65,37 +65,14 @@ async def _resolve_rank_user_names(bot: Bot, event: Event) -> dict[str, str]:
 
 
 async def _resolve_user_name(bot: Bot, event: Event, user_id: str) -> str:
-    if isinstance(event, GroupMessageEvent):
-        group_name = await _get_group_user_name(bot, event.group_id, user_id)
-        if group_name:
-            return group_name
-
-    stranger_name = await _get_stranger_user_name(bot, user_id)
-    return stranger_name or f"用户 {user_id}"
-
-
-async def _get_group_user_name(bot: Bot, group_id: int, user_id: str) -> str | None:
-    try:
-        data = await bot.call_api("get_group_member_info", group_id=group_id, user_id=int(user_id), no_cache=False)
-    except Exception:
-        logger.warning(f"Failed to fetch group member info for {user_id}")
-        return None
-    return _pick_display_name(data)
-
-
-async def _get_stranger_user_name(bot: Bot, user_id: str) -> str | None:
-    try:
-        data = await bot.call_api("get_stranger_info", user_id=int(user_id), no_cache=False)
-    except Exception:
-        logger.warning(f"Failed to fetch stranger info for {user_id}")
-        return None
-    return _pick_display_name(data)
+    from bot.services.user_names import resolve_user_name
+    return await resolve_user_name(bot,user_id,event=event)
 
 
 def _pick_display_name(data: Any) -> str | None:
     if not isinstance(data, dict):
         return None
-    for key in ("card", "nickname", "user_name"):
+    for key in ("nickname", "user_name"):
         value = str(data.get(key, "")).strip()
         if value:
             return value

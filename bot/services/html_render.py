@@ -234,7 +234,7 @@ def build_html(
     return html
 
 
-async def render_html_to_png(html: str, output_path: Path, *, width: int = 960) -> None:
+async def render_html_to_png(html: str, output_path: Path, *, width: int = 960, fit_content: bool = False) -> None:
     """Render *html* to a full-page PNG using Playwright + Chromium."""
 
     from playwright.async_api import async_playwright
@@ -284,6 +284,12 @@ async def render_html_to_png(html: str, output_path: Path, *, width: int = 960) 
                 logger.warning("Final MathJax/font settle step failed; capturing anyway")
 
             await page.wait_for_timeout(1800)
+            if fit_content:
+                height=await page.evaluate("""() => {
+                    const box=document.querySelector('.card') || document.body;
+                    return Math.ceil(box.getBoundingClientRect().bottom + window.scrollY + parseFloat(getComputedStyle(document.body).paddingBottom || '0'));
+                }""")
+                await page.set_viewport_size({"width":width,"height":min(16000,max(1,int(height)))})
             await page.screenshot(path=str(output_path), full_page=True, type="png")
             await browser.close()
 

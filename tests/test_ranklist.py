@@ -120,8 +120,8 @@ def test_global_and_personal_images_use_the_same_aq_rank_and_show_initial_card(a
         assert len({global_path, personal_path, empty_path}) == 3
         assert all(path.is_file() for path in [global_path, personal_path, empty_path])
     asyncio.run(run())
-    assert [call.kwargs["rank"] for call in captured.call_args_list] == [1, 2, 3, 3, 5, 6, 5]
-    assert captured.call_args.kwargs["entry"]["aq_rating"] == 1500
+    assert [call.kwargs["rank"] for call in captured.call_args_list] == [1, 2, 3, 3, 5, 6]
+    assert Image.open(ranklist.RANKLIST_DIR/"ranklist_10000_10004.png").size[1] == 590
     assert "1500" in ranklist._user_rank_empty_text("新用户", "99999")
     assert "99999" not in play.account_ratings("10000")
 

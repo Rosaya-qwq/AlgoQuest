@@ -42,7 +42,7 @@
 
 ## @Bot 提醒与私聊授权
 
-群成员在消息中明确 @Bot 时，机器人会**私聊通知 `.env` 中所有有效的 `SUPERUSERS`**，提示群名、群号，以及触发者的群名片/昵称与 QQ 号。Bot 自己发出的消息不会触发提醒，同一消息重复上报不会重复通知；单个超管私聊发送失败不阻断其他超管。提醒不依赖该群 `algo` / `emoji` 开关，黑名单仍按原有规则拦截；需确保 QQ/SnowLuma 允许向超管发私聊。
+群成员在消息中明确 @Bot 时，机器人会**私聊通知 `.env` 中所有有效的 `SUPERUSERS`**，提示群名、群号，以及触发者的 QQ 用户名与 QQ 号。Bot 自己发出的消息不会触发提醒，同一消息重复上报不会重复通知；单个超管私聊发送失败不阻断其他超管。提醒不依赖该群 `algo` / `emoji` 开关，黑名单仍按原有规则拦截；需确保 QQ/SnowLuma 允许向超管发私聊。
 
 Bot 自己的 QQ 账号也可以直接修改配置，无需把 Bot QQ 加进 `SUPERUSERS`：
 
@@ -96,100 +96,9 @@ ALGOQUEST_PING_IMAGE_SUMMARY=pong
 
 收藏与题解消息关联保存到运行数据目录的 `stars/stars.sqlite3`，默认路径为 `data/stars/stars.sqlite3`。数据库只保存用户 ID、题号、收藏时间以及机器人的题解消息 ID；不保存引用图片及其下载地址。
 
-## ChatGPT 订阅额度与统一 AI 路由
+## DeepSeek 接入
 
-翻译、练习/比赛判题、题解生成及无原站分数题目的内容估值统一走 `bot/services/ai_router.py`：优先使用 ChatGPT 订阅包含的 Codex 额度，不需要 OpenAI API Key；不可用时回退原 DeepSeek API。原判题提示和题解渲染继续复用。
-
-```env
-GPT_ENABLED=true
-GPT_MODEL=gpt-6.2-sol
-GPT_REASONING_EFFORT=high
-GPT_MIN_REMAINING_PERCENT=10
-GPT_QUOTA_LIMIT_ID=codex
-GPT_CODEX_COMMAND=
-GPT_CODEX_HOME=.private/codex
-GPT_HTTP_PROXY=http://127.0.0.1:17898
-GPT_QUOTA_TIMEOUT_SECONDS=25
-GPT_TIMEOUT_SECONDS=600
-GPT_RETRY_COOLDOWN_SECONDS=60
-GPT_MAX_OUTPUT_CHARS=100000
-AI_PROXY_COMMAND=
-AI_PROXY_NODE_FILE=.private/proxy/node.json
-```
-
-路由通过官方 Codex app-server 的 `account/rateLimits/read` 读取当前账号额度，每次发起 GPT 请求前取短周期和周窗口的最小剩余比例，达到阈值才使用。任一窗口低于阈值、额度未知、未登录、代理异常、超时或无效输出均回退 DeepSeek；失败后冷却一段时间再检查。按请求开始时的额度选择，无法预知单次请求最终消耗。不会使用额外 credits 绕过阈值，也不会自动兑换额度重置券。若选择了有独立限额桶的模型，同时设置对应的 `GPT_QUOTA_LIMIT_ID`。
-
-GPT 请求共享一个并发锁，每次创建独立的临时对话，不携带前一次用户内容，不允许 shell、MCP、联网或交互工具；输出完成后关闭子进程。GPT 不可用且 DeepSeek 也没配置时会按原功能的异常路径处理，不会伪造判题结果。`GPT_ENABLED=false` 可切回 DeepSeek，`GPT_HTTP_PROXY` 留空表示 GPT 直连；题库代理 `PROBLEM_HTTP_PROXY` 与 DeepSeek 网络保持独立。
-
-### 接入另一个订阅账号
-
-在实际运行 Bot 的同一台机器、同一个操作系统用户下执行。默认 `GPT_CODEX_HOME=.private/codex`，与个人 Codex 登录隔离。授权、节点、程序统一放在项目 `.private/`，所有相对路径以项目根目录解析，换服务器路径不用改：
-
-```bash
-# 安装官方 CLI（二选一）：
-npm install -g @openai/codex
-# 或用本项目下载并校验原生 CLI，无需 Node.js：
-.venv/bin/python -m scripts.ai_setup install-codex
-# 原生安装默认放在 .private/bin/，GPT_CODEX_COMMAND 留空会自动找到它。
-
-.venv/bin/python -m scripts.ai_setup login
-```
-
-登录命令会展示官方设备授权链接和一次性代码。在浏览器先切换到准备给机器人使用的 ChatGPT Pro 账号，再打开链接完成授权；账号密码不填进 `.env`。若账号禁止设备授权，需要先在 ChatGPT 的 Codex 安全设置允许设备授权；也可使用官方 CLI 的浏览器登录配合 SSH 转发 1455 端口。**授权文件仅放在 Git 忽略的 `.private/` 中，不复制到聊天或 Git，也不把令牌写进脚本。** 普通同步不传私密目录，只有显式 `--push --private` 才传必要授权与节点文件到指定服务器。
-
-登录后检查额度，此命令只查询，不运行推理：
-
-```bash
-.venv/bin/python -m scripts.ai_setup quota
-```
-
-Windows 将 `.venv/bin/python` 替换为 `.venv\Scripts\python.exe`。若手动使用 CLI 登录，务必先将环境变量 `CODEX_HOME` 设成 `.env` 中 `GPT_CODEX_HOME` 的绝对路径；用上面的辅助命令会自动处理。需要换账号时重新执行 `login`。其他机器可以显式同步 `.private/`，或在那里单独配置并登录；代理进程需要在目标机器重新启动。
-
-### 本机单节点代理
-
-节点密钥放在 Git 忽略的 `AI_PROXY_NODE_FILE`，内容是一个 Mihomo 节点 JSON 对象，包含该节点自己的连接字段；不要放整份机场订阅。默认位置 `.private/proxy/node.json`，生成的运行配置也保存在 `.private/proxy/`，只监听回环地址，不设置系统代理或 TUN。
-
-```bash
-.venv/bin/python -m scripts.ai_setup install-proxy
-.venv/bin/python -m scripts.ai_setup proxy-start
-.venv/bin/python -m scripts.ai_setup proxy-check
-.venv/bin/python -m scripts.ai_setup proxy-stop
-```
-
-`install-proxy` 校验官方发布的 SHA-256，`install-codex` 校验 npm 发布的 SHA-512。`proxy-check` 仅显示连通状态及出口国家，不打印节点凭据。Bot 启动前先启动本机代理；关闭代理时，下一次 AI 请求自动回退 DeepSeek。需要常驻管理时可将 `python -m scripts.ai_setup proxy-run` 交给本机服务管理器。安装下载可使用当前终端的标准 HTTP(S) 代理环境变量，凭据不会写入脚本参数或仓库。
-
-`.env` 和整个 `.private/` 始终由 Git 忽略；Git 仅包含代码、公开锚点和无凭据的 `.env.example`。`ai_setup.py` 没有上传功能；本地保留的 `sync_vlab.sh` 只有显式加 `--private` 才上传必要私密文件。
-
-目录结构：
-
-```text
-.private/
-  bin/                 # 本机系统对应的 Codex、Mihomo 程序
-  codex/auth.json      # 机器人专用订阅授权
-  proxy/node.json      # 单个代理节点配置
-```
-
-若使用本地 Vlab 同步工具，首次可以执行（同步工具本身不进 Git，也不传服务器）：
-
-```bash
-./sync_vlab.sh --push --private --dry-run  # 先看待上传文件
-./sync_vlab.sh --push --private            # 上传代码、.env、授权、节点和程序
-./sync_vlab.sh --push --private --data     # 同时上传 data
-./sync_vlab.sh --push --private --keep-env # 保留服务器自己的 .env
-```
-
-普通 `--push` 默认排除整个 `.private/`，服务器已有授权也不会被覆盖。显式 `--private` 仅允许上传 `.private/bin/`、`.private/codex/auth.json`、`.private/proxy/node.json`；Codex 数据库、会话、日志、锁文件，以及代理运行配置、PID、缓存均不上传。默认仍按原规则同步 `.env`，服务器 Token 不同时用 `--keep-env`，并在服务器 `.env` 补上本节 GPT 配置。
-
-同为 Linux 且架构一致时可以直接使用同步的原生程序；从 Windows 复制到 Linux、架构不同时，在服务器重新运行 `install-codex` / `install-proxy` 安装对应程序。首次同步后，在服务器的项目目录、Bot 服务所属用户下执行：
-
-```bash
-.venv/bin/python -m scripts.ai_setup proxy-start
-.venv/bin/python -m scripts.ai_setup quota
-# 授权失效或需要换账号时再登录：
-.venv/bin/python -m scripts.ai_setup login
-```
-
-确认服务器 `.env` 已启用 GPT 后重启 Bot。代理运行配置会按服务器自己的绝对路径重新生成，不使用本机 PID。日常更新用普通 `--push`；需要替换服务器账号/节点时再显式加 `--private`。
+翻译、练习与比赛判题、题解生成和无原站分数题目的估值统一调用 DeepSeek API。填写本地 `.env` 中的 `DEEPSEEK_API_KEY`，模型由 `DEEPSEEK_MODEL` 控制；凭据不进入 Git。
 
 ## DeepSeek AI 评审 / 中文翻译 / LaTeX 公式渲染 启用说明
 
@@ -198,7 +107,7 @@ Windows 将 `.venv/bin/python` 替换为 `.venv\Scripts\python.exe`。若手动�
 
 ### DeepSeek 提交评审
 
-`/submit` 可使用上面的 GPT 订阅路由；`DEEPSEEK_API_KEY` 用作回退，关闭 GPT 时为必填。题面 AI 只做中文翻译，不再做场景混淆。
+`/submit` 直接使用 DeepSeek，必须配置 `DEEPSEEK_API_KEY`。题面 AI 只做中文翻译，不再做场景混淆。
 
 ```env
 DEEPSEEK_API_KEY=你的API Key
@@ -314,8 +223,8 @@ DEEPSEEK_TRANSLATION_ENABLED=true # 设为 true 启用题面中文翻译
 - `DEEPSEEK_TRANSLATION_ENABLED=true` → 只把题面翻译成简体中文，不改变题目背景和本意
 - 旧变量 `DEEPSEEK_OBFUSCATION=true` 仍兼容为“启用翻译”，但不会再混淆题面
 - API 调用失败时自动回退为原始题面，不影响 `/giveup` 正常使用
-- GPT 请求统一串行以便检查额度；DeepSeek 翻译、题解及练习判题共用异步锁，比赛判题另有并发上限。
-- 关闭 GPT 或回退时，翻译、判题和题解在全部难度下使用 `.env` 中的 DeepSeek 模型，默认 `deepseek-flash`。旧版 `.env` 中的分任务、分难度模型变量已不再参与选模；部署时可删除这些旧行。
+- DeepSeek 翻译、题解及练习判题共用异步锁，比赛判题另有并发上限。
+- 翻译、判题和题解在全部难度下使用 `.env` 中的 DeepSeek 模型，默认 `deepseek-flash`。旧版 `.env` 中的分任务、分难度模型变量已不再参与选模；部署时可删除这些旧行。
 - `DEEPSEEK_BASE_URL` 留空时自动使用 `https://api.deepseek.com`；填写自定义地址时必须包含 `http://` 或 `https://`，且只填写 API 根地址，不要追加 `/chat/completions`。
 
 **首次启用翻译后**，旧缓存题目仍是英文的。执行以下命令清除缓存：
@@ -689,7 +598,7 @@ AQ_RATING_AT_ANCHORS=
 
 每场比赛保留选题当时的 AQ 难度快照，用这套快照计算所有人的 Perf；比赛结果只影响选手个人 Rating。调整映射需要重启，正在进行的比赛不追溯改分。无分题内容估值缓存于 `data/aq_rating/ratings.sqlite3`，比赛和个人 Rating 存于 `data/contests/contests.sqlite3`，与练习统计分开。
 
-比赛服务包含建赛、定时通知、PDF、私聊提交、ACM榜、封榜滚榜和零和结算。自动化验证使用临时数据库与模拟QQ接口；群文件API的实际支持仍需在部署后的SnowLuma中验证，不向真实联系人发送测试消息。
+比赛服务包含建赛、定时通知、PDF、私聊提交、ACM榜、封榜滚榜和CF式结算。自动化验证使用临时数据库与模拟QQ接口；群文件API的实际支持仍需在部署后的SnowLuma中验证，不向真实联系人发送测试消息。
 
 超管在私聊中建立比赛：
 
@@ -724,7 +633,7 @@ ALGOQUEST_CONTEST_HELP_EXAMPLE="/contest name:蓝毛杯#0 times:YYYY/MM/DD,HH:MM
 
 比赛建立时、开赛前 1 天/1 小时/5 分钟向 Bot 加入的所有 `algo:enable` 群通知。在线时每 0.5 秒检查时间并触发，发送记录持久化；创建之前的提醒不补发，掉线错过超过一分钟的倒计时也不补发。群通知、PDF上传、组题和判题分开运行，PDF失败不阻塞封榜或滚榜。
 
-开赛时固定一次随机题目顺序，统一编号 `A`–`Z`、`a`–`z`（区分大小写），并再次私聊创建者发送正式题单。群里收到开赛通知，整合题面按清晰的A4宽度分页，长题优先在空白行换页，上传到群文件的 `contest` 子文件夹，显示文件名为“比赛名称.pdf”。部署时 Bot 与 SnowLuma 应能访问同一份本机PDF路径；桥接需要支持群文件列表、建文件夹和上传API。失败按下文的群发送配置重试并通知创建者，选手仍可私聊看题。
+开赛时固定一次随机题目顺序，统一编号 `A`–`Z`、`a`–`z`（区分大小写），并再次私聊创建者发送正式题单。群里收到开赛通知，整合PDF由匿名正文、样例、公式和插图一次排版为可选中文本的A4文档，浏览器直接分页，上传到群文件的 `contest` 子文件夹，显示文件名为“比赛名称.pdf”。部署时 Bot 与 SnowLuma 应能访问同一份本机PDF路径；桥接需要支持群文件列表、建文件夹和上传API。失败按下文的群发送配置重试并通知创建者，选手仍可私聊看题。
 
 ```text
 /cur A
@@ -740,7 +649,7 @@ ALGOQUEST_CONTEST_HELP_EXAMPLE="/contest name:蓝毛杯#0 times:YYYY/MM/DD,HH:MM
 
 比赛期间在任意群发送有效的比赛 `/submit`，会 **@该用户提醒**；同一场累计第二次群内提交即DQ，跨群累计，重复上报的同一消息不重复计数。DQ用户移出该场榜单与Rating，禁止继续提交，其未完成判题也不阻塞其他人结算。普通聊天、无效题目标号、非比赛时间不作为作弊提交。
 
-管理员私聊 `/contest del C000001` 删除比赛（`delete` 也可以）：停止组题、判题、PDF和滚榜任务，清空提交正文，给启用algo的群发送取消通知；未结算的不再加分，已结算的Rating保留。删除后赛程和榜单不再显示这场比赛，原比赛名和时间段可以重新使用。取消通知与重试进度会保存，重启不会丢。
+管理员私聊 `/contest del C000001` 删除比赛（`delete` 也可以）：停止组题、判题、PDF和滚榜任务，清空提交正文，给启用algo的群发送取消通知；未结算的不再加分，已结算的Rating保留。删除后赛程和榜单不再显示这场比赛，原比赛名、对外比赛ID和时间段可以重新使用，已上传的比赛PDF也会清理。取消通知与重试进度会保存，重启不会丢。
 
 同一Bot的上一场结束到下一场开始必须至少间隔30分钟，刚好30分钟允许。这里按正式答题时间检查；滚榜、结算是否能在间隔内完成由管理员安排，不自动推迟下场开赛。
 
@@ -767,7 +676,7 @@ CONTEST_GROUP_API_TIMEOUT_SECONDS=10
 
 排名按AC题数降序、总罚时升序，相同成绩共享名次。AC时间取从开赛起的整分钟数，题目罚时为首次AC分钟数加此前明确未通过次数乘 `penalty`。未AC的题罚时为0，失败100次与0次对Perf没有区别；榜单仍可显示尝试次数。接口故障/不确定不算WA；会影响首次AC或罚时的未决提交会阻止赛后揭晓与结算，可由超管结束后 `/contest rejudge C000001` 重判。
 
-封榜开始自动往各算法群发送冻结榜，截止线后的提交只显示 `?N`，不泄露AC/WA；封榜前收到、尚未判完的提交仍可更新其公开结果。符号 `+N/T` 表示T分钟AC、此前N次未通过，`-N` 表示N次未通过，`?N` 表示待判/待揭晓。
+比赛榜和Rating结算以图片发送；封榜开始自动往各算法群发送冻结榜，截止线后的提交只显示 `?N`，不泄露AC/WA；封榜前收到、尚未判完的提交仍可更新其公开结果。符号 `+N/T` 表示T分钟AC、此前N次未通过（没有失败时显示+0），`-N` 表示N次未通过，`?N` 表示待判/待揭晓。
 
 结束并完成有效判题后，从当前可见榜尾逐步揭晓有隐藏提交的选手，每次揭晓该选手一道题，重新计算名次后再选下一位。每条滚榜至少间隔5秒，文字例如：
 
@@ -776,79 +685,23 @@ CONTEST_GROUP_API_TIMEOUT_SECONDS=10
 蓝毛 的B题 3 次未通过，名次 4→4。
 ```
 
-进度、待发送正文和每群确认都持久化，重启可继续。全部滚完后解封，依次向各算法群发最终排名、所有原题号/链接，再原子结算Rating并私聊参赛者。未完成公开流程不加分，重复任务不重复结算。赛后清空原始提交正文和已完成公告正文，保留必要的成绩、引用ID、发布确认和审计信息。
+进度、待发送正文和每群确认都持久化，重启可继续。全部滚完后解封，依次向各算法群发最终排名、所有原题号/链接，再原子结算CF式Rating并私聊参赛者。未完成公开流程不加分，重复任务不重复结算。赛后清空原始提交正文和已完成公告正文，保留必要的成绩、引用ID、发布确认和审计信息。
 
 ```env
 AQ_INITIAL_RATING=1500
 ```
 
-新用户有初始分，单场涨跌严格零和且为整数；练习不参与个人Rating。普通 `/rank` / `/ranklist` 按个人 AQ Rating 降序，同分按 `IMP → H → M → E → CI` 的练习过题数向量降序；Rating和向量都相同时并列。排行榜纳入有练习过题记录或AQ账户的人，尚无AQ账户的练习用户使用初始分1500（可配置）；0AC参赛者与手动设分用户也可上榜。图片保留练习过题数并显示整数AQ分数；带比赛ID的榜单仍按ACM过题数和罚时排名。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于零和比赛，留审计记录，不改已开始比赛的赛前Rating快照。
+新用户有初始分，单场涨跌按CF式算法计算且为整数；练习不参与个人Rating。普通 `/rank` / `/ranklist` 按个人 AQ Rating 降序，同分按 `IMP → H → M → E → CI` 的练习过题数向量降序；Rating和向量都相同时并列。排行榜纳入有练习过题记录或AQ账户的人，尚无AQ账户的练习用户使用初始分1500（可配置）；0AC参赛者与手动设分用户也可上榜。图片保留练习过题数并显示整数AQ分数；带比赛ID的榜单仍按ACM过题数和罚时排名。`/rating` 只显示自己的AQ及按题目难度映射反查的CF/AT粗略对照，并非平台账号预测。超管可执行 `/set rating 用户uid 新rating`，允许整数 -1000000 到 1000000；人工改分独立于比赛结算，留审计记录，不改已开始比赛的赛前Rating快照。
 
 ## Contest / Duel Rating 计算核心
 
-计算逻辑在 `bot/services/rating.py`，由比赛服务调用，后续 Duel 也可复用；纯计算函数不读写用户数据，不恢复练习 `/submit` 的积分。
+题目仍使用固定的AQ难度映射，绝对Perf独立看题目难度和AC结果；未通过100次与0次的Perf相同。个人Rating改为参考[Codeforces公开规则](https://codeforces.com/blog/entry/20762)的评级：按赛前Rating估计名次seed，与实际名次取几何均值，反求目标Rating后折半修正，再做CF式抗通胀调整。涨跌不再强制严格零和，Rating、Perf和最终涨跌仍为整数。
 
-**比赛名次与绝对 Performance 分开算。**
+比赛名次依次比较通过数降序、总罚时升序、最后一次首次AC的收件时刻升序；仍相同则并列。封榜中的隐藏AC不能参与公开名次和最后AC时间。比赛评级使用最终实际名次，不把Perf当作名次。
 
-- 名次先比通过数，多的在前；通过数相同，再比已通过题目的总罚时，少的在前。两者都相同就是同名次。
-- Perf 只看整套题的题目 rating 和通过/未通过。罚时不进入 Perf；未提交与交了 100 次但未通过完全一样。所有分配的题都要纳入题目列表，缺失结果按未通过处理。
-- 过难题可以得到更高 Perf，但 Perf 不改变比赛胜负。例如 4 道难题的 Perf 可以高于 5 道简单题，后者仍然在两两结算中获胜。
-- 题目 rating、Perf、赛前/赛后 Rating 和最终涨跌值均为整数。概率和未取整 delta 在内部保留浮点精度。
+核心函数在 `bot/services/rating.py` 和 `cf_rating.py`，`rate_contest` 也可供Duel复用。结算事务幂等，已结算比赛删除后不回滚分数；删赛回收对外ID，内部记录保持独立，重用ID不会继承旧成绩。
 
-Perf 使用 CF 风格的 400 分 logistic 刻度。题目难度为 `d[j]`，默认权重为 `w[j] = 1 + (d[j] - min(d)) / 400`。先计算通过题目的权重占比 `u`，再平滑为 `q = (u + 0.5/m) / (1 + 1/m)`，最后二分求使加权期望通过率等于 `q` 的能力值。全过和全没过也能得到有限结果。该估计只依赖题目和个人结果；混合题源时，调用方需要先把题目难度统一到同一刻度。
-
-每一对按名次确定胜者 `w`、负者 `l`。令 `L(x) = 1 / (1 + 10^(-x/400))`：
-
-```text
-perf_weight = 0.25 + 0.75 * L(Perf[w] - Perf[l])
-gain = K / (N - 1) * L(Rating[l] - Rating[w]) * perf_weight
-
-delta[w] += gain
-delta[l] -= gain
-```
-
-默认 `K=64`，所有人统一用赛前 Rating，同时结算。同名次不交换分数。胜者 Perf 越低于负者，倍率越小；默认倍率始终在 0.25 到 1 之间，平滑变化，不会反转胜负。每一对里高名次者得到非负分数、低名次者失去相同分数；每个人最后的净变化是所有对局的合计。
-
-原始 delta 数学上严格零和，最后用最大余数法统一转整数，最终仍严格满足 `sum(delta)=0`。舍入误差小于等于 1 分；余数相同按用户 ID 稳定分配，因此输入顺序不会改变结果，完全相同条件的用户可能因整数配平相差 1 分。连续性针对固定名次下、取整前的 Rating/Perf 响应；名次比较和最终整数舍入是离散步骤。微小变化可能舍入为 0。
-
-`N` 是本场正式参赛人数，已通过 `1/(N-1)` 控制两两叠加，默认不再加 `1/sqrt(N)`。取消资格、比赛作废由上层明确处理；不能因为用户零提交就把其当作全未通过以外的另一种结果。默认单场每人变化不超过 64 分，不设会破坏零和的 Rating 下限，也不设置不同用户使用不同 K。核心复杂度为 `O(N² + N*m*I)`、内存 `O(N+m)`，其中 `I<=100` 为二分次数。
-
-接口：
-
-```python
-from bot.services.rating import (
-    ContestProblem, Contestant, ProblemResult, rate_contest,
-)
-
-problems = [
-    ContestProblem("A", 1200),
-    ContestProblem("B", 1800),
-]
-players = [
-    Contestant("Alice", 1500, {
-        "A": ProblemResult(True, 600),
-        "B": ProblemResult(True, 1800),
-    }),
-    Contestant("Bob", 1500, {
-        "A": ProblemResult(True, 900),
-        "B": ProblemResult(False, 100000),  # 未通过罚时完全忽略
-    }),
-]
-updates = rate_contest(problems, players)
-# updates["Alice"].performance / .delta / .new_rating 均为 int
-# 两名选手直接复用同一接口，作为 Duel。
-```
-
-`estimate_performance` 单独估算 Perf；`standing_from_results` 单独汇总通过数和 AC 罚时；已有这三项时，可直接构造 `RatedPerformance` 调用 `calculate_rating_changes`。参数通过 `PerformanceConfig` 和 `EloConfig` 传入；初始 Rating、持久化和防止重复结算由 Contest 服务负责，Duel 可复用，必须与练习 `submissions/users.json` 分开保存。
-
-离线复现 20 人比赛，并检查 2/20/200 人规模、100 场连续比赛、排名与 Perf 相反以及未通过罚时无关性：
-
-```bash
-.venv/bin/python -m scripts.simulate_rating
-.venv/bin/python -m pytest -q tests/test_rating.py
-```
-
-模拟输入、20 人结果表及检查报告输出到 `data/simulations/rating/inputs.json`、`contest.csv` 和 `report.json`，不修改真实用户的统计。
+管理员可用 `/set rating all 1500` 将已知用户统一重置成1500；省略数值时使用 `AQ_INITIAL_RATING`（默认1500）。人工改分有审计记录，不更改已开始比赛的赛前快照。`/contest list all` 供超管查看包括结束场次在内的全部未删除比赛。
 
 ## 本地运行手册
 
@@ -1395,7 +1248,7 @@ bash deploy.sh --uninstall
 ### 数据实际保存位置
 
 - 当前 Bot 业务数据集中在 `ALGOQUEST_DATA_DIR`，默认项目 `data/`：包括榜单、群配置、私聊授权、黑名单、表情绑定、收藏数据库、题库、题面/题解/配图与 MathJax 缓存。
-- `.env` 保存个人设置、API Key、Cookie；`source/` 保存个人 `/ping` 图片；`.private/` 保存独立 Codex 授权、代理节点与程序，它们都独立于 `data/`。
+- `.env` 保存个人设置、API Key、Cookie；`source/` 保存个人 `/ping` 图片；`.private/` 保存本地私有归档，它们都独立于 `data/`。
 - SnowLuma/QQ 的登录状态、消息数据库、配置在各自安装/用户目录；清空 Bot 的 `data/` 不会注销 QQ 或清空它们。
 - `.venv/`、`.playwright-browsers/`、`.service/` 属于安装文件；`logs/` 与系统 journal、`__pycache__/`、`.pytest_cache/` 等也在 `data/` 之外。
 - 旧版本可能遗留根目录 `guild1.db`、`guild1.db-wal`、`guild1.db-shm`；当前代码不读取这些文件，本次本地清理已移除它们。

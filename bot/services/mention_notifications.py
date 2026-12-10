@@ -38,7 +38,7 @@ async def notify_superusers(bot: Bot, event: GroupMessageEvent) -> int:
             group_name = str(info["group_name"])
     except Exception as exc:
         logger.warning(f"Cannot resolve mention group name ({type(exc).__name__})")
-    sender = event.sender.card or event.sender.nickname or str(event.user_id)
+    sender = event.sender.nickname or str(event.user_id)
     message = Message(MessageSegment.text(
         f"有人在群里 @ 我了。\n群：{group_name}（{event.group_id}）\n"
         f"是谁：{sender}（{event.user_id}）"

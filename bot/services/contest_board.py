@@ -38,7 +38,8 @@ def _cell(record,rows):
     elapsed=(accepted["received_at"]-record["start_at"])//60 if accepted else None
     return {"accepted":bool(accepted),"wrong":wrong,"elapsed":elapsed,
             "penalty":elapsed+wrong*record["spec"].penalty if accepted else 0,
-            "pending":pending,"submissions":len(rows),"hidden":False}
+            "pending":pending,"submissions":len(rows),"hidden":False,
+            "accepted_at":accepted["received_at"]-record["start_at"] if accepted else None}
 
 
 def _board(db,record,*,now: float,final: bool=False,revealed=None):
@@ -72,11 +73,12 @@ def _board(db,record,*,now: float,final: bool=False,revealed=None):
             cells.append(cell)
         output.append({"user_id":uid,"name":names.get(uid,uid),"cells":cells,
                        "solved":sum(cell["accepted"] for cell in cells),
-                       "penalty":sum(cell["penalty"] for cell in cells)})
-    output.sort(key=lambda row:(-row["solved"],row["penalty"],row["user_id"]))
+                       "penalty":sum(cell["penalty"] for cell in cells),
+                       "last_accepted":max((cell["accepted_at"] for cell in cells if cell["accepted"]),default=0)})
+    output.sort(key=lambda row:(-row["solved"],row["penalty"],row["last_accepted"],row["user_id"]))
     previous=None
     for index,row in enumerate(output,1):
-        score=(row["solved"],row["penalty"])
+        score=(row["solved"],row["penalty"],row["last_accepted"])
         row["rank"]=previous[1] if previous and previous[0]==score else index
         previous=(score,row["rank"])
     return output,frozen
@@ -90,7 +92,7 @@ def standings(cid: int,*,bot_id: str|None=None,now: float|None=None,final: bool=
 
 def cell_text(cell) -> str:
     if cell["accepted"]:
-        return (f"+{cell['wrong']}" if cell["wrong"] else "+")+f"/{cell['elapsed']}"
+        return f"+{cell['wrong']}"+f"/{cell['elapsed']}"
     parts=[]
     if cell["wrong"]:
         parts.append(f"-{cell['wrong']}")
@@ -108,13 +110,12 @@ def rank_text(cid: int,*,bot_id: str|None=None,now: float|None=None,final: bool=
         state=db.execute("SELECT complete FROM contest_rollouts WHERE contest_id=?",(cid,)).fetchone()
         resolved=bool(state and state["complete"])
     title="最终榜" if final or published or resolved else "封榜中" if frozen else "实时榜"
-    lines=[f"{record['spec'].name} · {store.contest_id(cid)} · {title}","ACM：过题数↓，总罚时↑；时间/罚时单位min。"]
+    lines=[f"{record['spec'].name} · {store.contest_id(record)} · {title}"]
     if not rows:
         lines.append("还没有提交记录。")
     for row in rows:
         lines.append(f"{row['rank']}. {row['name']}（{row['user_id']}） · {row['solved']}题 · {row['penalty']}min")
         lines.append("  "+"  ".join(f"{problem_label(i)}:{cell_text(cell)}" for i,cell in enumerate(row["cells"],1)))
-    lines.append("+N/T：T分钟AC，之前N次未通过；-N：未通过N次；?N：待揭晓/判定。")
     return "\n".join(lines)
 
 
@@ -155,7 +156,7 @@ def next_roll_event(cid: int,*,now: float|None=None):
         cell=after["cells"][index]
         label=problem_label(index+1)
         if cell["accepted"]:
-            mark=f"+{cell['wrong']}" if cell["wrong"] else "+"
+            mark=f"+{cell['wrong']}"
             text=f"{before['name']} {cell['elapsed']}min 通过了{label}题（{mark}），名次 {before['rank']}→{after['rank']}。"
         else:
             text=f"{before['name']} 的{label}题 {cell['wrong']} 次未通过，名次 {before['rank']}→{after['rank']}。"

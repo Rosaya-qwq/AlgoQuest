@@ -153,7 +153,7 @@ def test_ac_penalty_uses_receipt_time_prior_valid_rejections_and_ignores_unsolve
     assert uncertain  # An earlier undecided run may change first AC time/penalty.
 
 
-def test_end_settlement_once_zero_sum_and_cleanup_does_not_change_difficulty(game):
+def test_end_settlement_once_cf_style_and_cleanup_does_not_change_difficulty(game):
     record=start(game,"20000","20001")
     submit(game,"20000",1,1400)
     submit(game,"20001",2,1500,verdict="WRONG_ANSWER")
@@ -163,7 +163,7 @@ def test_end_settlement_once_zero_sum_and_cleanup_does_not_change_difficulty(gam
     assert board.roll_complete(game.cid)
     board.mark_published(game.cid)
     result=play.settle_contest(game.cid)
-    assert sum(row["delta"] for row in result.values())==0
+    assert sum(row["delta"] for row in result.values())<=0
     assert result["20000"]["delta"]>0>result["20001"]["delta"]
     before={uid:play.account_rating("10000",uid) for uid in result}
     assert play.settle_contest(game.cid)==result
@@ -231,12 +231,18 @@ def plugin(monkeypatch,game,tmp_path):
     monkeypatch.setattr(mod,"_retry_after",{})
     monkeypatch.setattr(mod,"_group_cache",{})
     monkeypatch.setattr(mod,"_user_locks",{})
-    for name in ("_judge_jobs","_judge_rows","_delivery_alert_jobs"):
+    for name in ("_judge_jobs","_judge_rows","_delivery_alert_jobs","_name_cache"):
         monkeypatch.setattr(mod,name,{})
     client=SimpleNamespace(self_id="10000",call_api=AsyncMock(),send=AsyncMock())
     async def finish(message=None):
         raise FinishedException
     monkeypatch.setattr(mod.contest_cmd,"finish",finish)
+    from bot.services import contest_render
+    monkeypatch.setattr(contest_render,"BOARD_DIR",tmp_path/"boards")
+    async def draw(document,path,**kwargs):
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(b"mock-png")
+    monkeypatch.setattr(contest_render,"render_html_to_png",draw)
     return mod,client
 
 
@@ -250,13 +256,13 @@ async def invoke(mod,bot,message,text):
 def test_group_messages_never_trigger_contest_apis(plugin,text):
     mod,bot=plugin
     asyncio.run(invoke(mod,bot,event(text,group=True),text))
-    bot.call_api.assert_not_called()
+    assert not any(call.args[0].startswith("send_") for call in bot.call_api.call_args_list)
 
 
 def test_non_admin_cannot_create_or_delete(plugin):
     mod,bot=plugin
     asyncio.run(invoke(mod,bot,event("del C000001",user=20000),"del C000001"))
-    bot.call_api.assert_not_called()
+    assert not any(call.args[0].startswith("send_") for call in bot.call_api.call_args_list)
 
 
 def test_private_contest_submit_only_sends_final_verdict(plugin,game,monkeypatch):
@@ -266,7 +272,7 @@ def test_private_contest_submit_only_sends_final_verdict(plugin,game,monkeypatch
     monkeypatch.setattr(pools,"judge_submission",judge)
     asyncio.run(invoke(mod,bot,event("submit C000001 1 思路",user=20000),"submit C000001 1 思路"))
     assert judge.await_count==1
-    assert bot.call_api.await_count==1
+    assert sum(call.args[0]=="send_private_msg" for call in bot.call_api.call_args_list)==1
     call=bot.call_api.call_args
     assert call.kwargs["user_id"]==20000 and str(call.kwargs["message"])=="未通过"
 
@@ -288,7 +294,7 @@ def test_admin_view_is_sorted_plain_text_and_start_reissues_formal_order(plugin,
 def test_contest_judging_discards_secret_hints(monkeypatch):
     from bot.services import submission
     problem=SimpleNamespace(statement_text="题面",tutorial_text="",tutorial_url="")
-    monkeypatch.setattr(pools,"render_problem",AsyncMock(return_value=problem))
+    monkeypatch.setattr(pools,"prepare_problem",AsyncMock(return_value=problem))
     review=SimpleNamespace(verdict="INCOMPLETE",accepted=False,safe_feedback=["秘密提示"])
     judge=AsyncMock(return_value=review)
     monkeypatch.setattr(submission,"review_submission",judge)
@@ -310,7 +316,7 @@ def test_private_temporary_session_group_context_is_preserved(plugin):
 def test_private_admin_creation_is_async_and_reply_has_sorted_text(plugin,game,monkeypatch):
     mod,bot=plugin
     monkeypatch.setattr(pools,"select_problems",AsyncMock(return_value=[item("x",1300),item("y",650)]))
-    monkeypatch.setattr(pools,"render_problem",AsyncMock())
+    monkeypatch.setattr(pools,"prepare_problem",AsyncMock())
     text="times:2030/01/02,20:00 name:新比赛 difficulty:[1,1,0,0,0]"
     async def run():
         await invoke(mod,bot,event(text),text)
@@ -395,3 +401,25 @@ def test_cached_catalog_creation_has_all_five_aq_bands_and_old_at_alias(monkeypa
     resolved=asyncio.run(pools.resolve_problem("ARC_001B"))
     assert resolved["key"]=="arc001_2" and resolved["rating"]==aq.map_source_rating("at",-100)
     assert resolved["ref"]["source_rating"]==-100
+
+
+
+def test_admin_can_list_ended_contests_and_bulk_reset_but_regular_users_cannot(plugin,game,monkeypatch):
+    from bot.services import submission
+    mod,bot=plugin
+    monkeypatch.setattr(submission,"_load_stats",lambda:{"users":{"20000":{},"20001":{}}})
+    play.set_account_rating("10000","20000",1800,actor_id="90001")
+    start(game)
+    game.clock[0]=game.spec.end_at
+    store.start_due_contests()
+    asyncio.run(invoke(mod,bot,event("list all"),"list all"))
+    assert "已结束" in str(bot.call_api.call_args.kwargs["message"])
+    with pytest.raises(FinishedException):
+        asyncio.run(mod.handle_set(bot,event("rating all 1700"),Message("rating all 1700")))
+    assert play.account_ratings("10000")=={"20000":1700,"20001":1700}
+    before=bot.call_api.await_count
+    asyncio.run(invoke(mod,bot,event("list all",user=20000),"list all"))
+    with pytest.raises(FinishedException):
+        asyncio.run(mod.handle_set(bot,event("rating all 0",user=20000),Message("rating all 0")))
+    assert bot.call_api.await_count==before
+    assert play.account_rating("10000","20000")==1700

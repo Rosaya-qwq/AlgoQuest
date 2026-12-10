@@ -226,7 +226,7 @@ def test_explicit_group_mention_notifies_all_superusers_even_if_group_disabled(r
     assert {call.kwargs["user_id"] for call in deliveries} == {90001, 90002}
     for call in deliveries:
         text = str(call.kwargs["message"])
-        assert "测试算法群（30000）" in text and "群名片（20000）" in text
+        assert "测试算法群（30000）" in text and "Alice（20000）" in text
     assert asyncio.run(notices.notify_superusers(client, incoming)) == 0
 
 

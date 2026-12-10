@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 from contextlib import suppress
 from pathlib import Path
 import re
@@ -16,8 +18,9 @@ from nonebot.plugin import PluginMetadata
 
 from bot.services import contest_store as store,contest_play as play,contest_problems as problems
 from bot.services import contest_board as board,contest_booklet as booklet,contest_notices as notices
+from bot.services import contest_render as rendering
 from bot.services import contest_delivery as dispatch
-from bot.services.contest_config import contest_help,parse_contest_spec,problem_index,problem_label
+from bot.services.contest_config import contest_help,parse_contest_spec,problem_index,problem_label,format_time
 from bot.services.aq_rating import SCALE_VERSION
 from bot.services.group_config import algo_enabled_for_event,algo_group_ids
 from bot.services.message_refs import reply_message_id
@@ -38,6 +41,7 @@ _user_locks: dict[tuple[int,str],asyncio.Lock]={}
 _runtime_task: asyncio.Task|None=None
 _retry_after: dict[tuple,float]={}
 _group_cache: dict[str,tuple[float,set[str]]]={}
+_name_cache: dict[int,tuple[float,tuple[str,...],dict[str,str]]]={}
 
 
 def _chunks(text: str,limit: int=1600):
@@ -62,6 +66,40 @@ async def _private_text(bot: Bot,user_id: str,text: str):
     for part in _chunks(text):
         await bot.call_api("send_private_msg",user_id=int(user_id),message=Message(MessageSegment.text(part)),
                            **({"group_id":route} if route is not None else {}))
+
+
+def _notice_message(notice):
+    segment=MessageSegment.image(notice.path.resolve().as_uri())
+    segment.data["summary"]=notice.summary
+    return Message(segment)
+
+
+async def _private_notice(bot,user_id,notice):
+    route=store.private_group(str(bot.self_id),str(user_id))
+    await bot.call_api("send_private_msg",user_id=int(user_id),message=_notice_message(notice),
+        **({"group_id":route} if route is not None else {}))
+
+
+async def _event_notice(bot,event,notice):
+    if isinstance(event,PrivateMessageEvent):
+        await _private_notice(bot,str(event.user_id),notice)
+    else:
+        await bot.send(event,_notice_message(notice))
+
+
+async def _contest_names(bot,cid):
+    from bot.services.user_names import resolve_user_names
+    with store.connection() as db:
+        uids=[row["user_id"] for row in play.entry_rows(db,cid)]
+    cached=_name_cache.get(cid)
+    if cached and cached[0]>time.monotonic() and cached[1]==tuple(uids):
+        return cached[2]
+    names=await resolve_user_names(bot,uids)
+    _name_cache[cid]=(time.monotonic()+60,tuple(uids),names)
+    with store.connection() as db:
+        for uid,name in names.items():
+            db.execute("INSERT OR REPLACE INTO contest_display_names VALUES(?,?,?)",(cid,uid,name))
+    return names
 
 
 async def _event_text(bot,event,text):
@@ -120,8 +158,19 @@ async def _broadcast(bot,record,groups,kind,text) -> bool:
         return True
     if callable(text):
         text=text()
-    text=play.public_message(cid,kind,text)
-    parts=list(_chunks(text))
+    if inspect.isawaitable(text):
+        text=await text
+    if isinstance(text,rendering.ImageNotice):
+        frozen=json.loads(play.public_message(cid,"image:"+kind,json.dumps({"path":str(text.path),"summary":text.summary,"document":text.document,"width":text.width})))
+        path=Path(frozen["path"])
+        if not path.is_file():
+            text=await rendering.render_notice(cid,frozen["summary"],frozen["document"],width=frozen["width"])
+        else:
+            text=rendering.ImageNotice(path,frozen["summary"],frozen["document"],frozen["width"])
+        parts=[_notice_message(text)]
+    else:
+        text=play.public_message(cid,kind,text)
+        parts=list(_chunks(text))
     complete=True
     for gid in groups:
         target="group:"+gid
@@ -135,7 +184,7 @@ async def _broadcast(bot,record,groups,kind,text) -> bool:
                 if play.delivery_sent(cid,chunk_kind,target):
                     continue
                 await asyncio.wait_for(bot.call_api("send_group_msg",group_id=int(gid),
-                    message=Message(MessageSegment.text(part))),timeout=dispatch.api_timeout())
+                    message=part if isinstance(part,Message) else Message(MessageSegment.text(part))),timeout=dispatch.api_timeout())
                 play.mark_delivery(cid,chunk_kind,target)
             play.mark_delivery(cid,kind,target)
             dispatch.success(cid,gid)
@@ -152,10 +201,11 @@ async def _delivery_alert(bot,row):
     cid,gid,channel=row["contest_id"],row["group_id"],row["channel"]
     sent=False
     try:
-        label="文字通知" if channel=="text" else "PDF上传"
+        label={"text":"文字通知","pdf":"PDF上传","delete-pdf":"PDF删除"}.get(channel,channel)
+        reference=f"R{cid}" if store.get_contest(cid,include_deleted=True)["status"]=="deleted" else store.contest_code(cid)
         await asyncio.wait_for(_private_text(bot,row["creator_id"],
-            f"{store.contest_id(cid)} 给群 {gid} 的{label}连续失败，已暂停该群的本场发送，其他群照常。"
-            f"\n检查好权限后可用 /contest resume-group {store.contest_id(cid)} {gid} 恢复。"),
+            f"{store.contest_code(cid)} 给群 {gid} 的{label}连续失败，已暂停这一项重试，其他群照常。"
+            f"\n检查好权限后可用 /contest resume-group {reference} {gid} 恢复。"),
             timeout=dispatch.api_timeout())
         sent=True
     except Exception as exc:
@@ -170,7 +220,7 @@ async def _prepare(bot: Bot,record):
         async def assemble():
             items=await problems.select_problems(record["spec"])
             for item in items:
-                await problems.render_problem(cid,item)
+                await problems.prepare_problem(cid,item)
             return items
         items=await asyncio.wait_for(assemble(),timeout=max(1,min(1800,record["start_at"]-time.time())))
         updated=store.save_prepared(cid,items,SCALE_VERSION)
@@ -184,7 +234,7 @@ async def _prepare(bot: Bot,record):
             store.get_contest(cid)
         except store.ContestError:
             return
-        await _private_text(bot,record["creator_id"],f"{store.contest_id(cid)} 没准备好，ID留着了，发 /contest retry {store.contest_id(cid)} 重试。")
+        await _private_text(bot,record["creator_id"],f"{store.contest_code(cid)} 没准备好，ID留着了，发 /contest retry {store.contest_code(cid)} 重试。")
         return
     try:
         await _private_text(bot,record["creator_id"],store.admin_text(updated))
@@ -277,7 +327,7 @@ def _resolve_args(bot_id: str,text: str,*,received_at: int|None=None):
         if len(parts)<2:
             raise store.ContestError("私聊 /submit 比赛ID A 思路，或当前比赛直接 /submit A 思路。")
         store.start_due_contests(now=received_at)
-        record=store.get_contest(store.parse_id(parts[0]),bot_id=bot_id)
+        record=store.get_contest(store.resolve_id(parts[0],bot_id=bot_id),bot_id=bot_id)
         label=parts[1]
         body=parts[2] if len(parts)>2 else ""
     else:
@@ -316,7 +366,9 @@ async def try_submit(bot,event,text: str) -> bool:
             return True
         if not isinstance(event,PrivateMessageEvent):
             return True
-        name=getattr(event.sender,"card",None) or getattr(event.sender,"nickname",None) or str(event.user_id)
+        from bot.services.user_names import remember_user_name
+        name=getattr(event.sender,"nickname",None) or str(event.user_id)
+        remember_user_name(str(bot.self_id),str(event.user_id),name)
         row,item,combined=play.begin_submission(cid,index,bot_id=str(bot.self_id),user_id=str(event.user_id),
             message_id=event.message_id,solution=solution,received_at=received,reply_id=reply_message_id(event),display_name=name)
         if combined is None:
@@ -370,8 +422,11 @@ async def try_rank(bot,event,text: str) -> bool:
         return True
     _remember_route(bot,event)
     try:
-        cid=store.parse_id(text.strip())
-        await _event_text(bot,event,board.rank_text(cid,bot_id=str(bot.self_id)))
+        cid=store.resolve_id(text.strip(),bot_id=str(bot.self_id))
+        names=await _contest_names(bot,cid)
+        notice=await rendering.render_standings(cid,bot_id=str(bot.self_id),names=names)
+        store.get_contest(cid)
+        await _event_notice(bot,event,notice)
     except (ValueError,store.ContestError) as exc:
         await _event_text(bot,event,str(exc))
     return True
@@ -389,7 +444,7 @@ async def _rejudge(bot,record):
         text=play.submission_text(row["id"])
         play.mark_pending(row["id"])
         await _run_judge(row,by_uid[row["problem_uid"]],text)
-    await _private_text(bot,record["creator_id"],f"{store.contest_id(cid)} 未确定的提交已重判，能结算后会自动滚榜。")
+    await _private_text(bot,record["creator_id"],f"{store.contest_code(cid)} 未确定的提交已重判，能结算后会自动滚榜。")
 
 
 @contest_cmd.handle()
@@ -397,9 +452,11 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
     _remember_route(bot,event)
     text=args.extract_plain_text().strip()
     parts=text.split()
-    if text.lower()=="list":
+    if text.lower() in {"list","list all"}:
+        if text.lower()=="list all" and not is_superuser(event):
+            await contest_cmd.finish()
         if isinstance(event,PrivateMessageEvent) or is_superuser(event) or algo_enabled_for_event(event):
-            await _event_text(bot,event,store.upcoming_text(str(bot.self_id)))
+            await _event_text(bot,event,store.upcoming_text(str(bot.self_id),include_ended=text.lower()=="list all"))
         await contest_cmd.finish()
     # Retain earlier /contest submit/problem syntax, including numeric indices.
     if parts and parts[0].lower() in {"submit","problem"} and len(parts)>=3:
@@ -426,13 +483,14 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
                 "/rank 比赛ID 或 /ranklist 比赛ID 看榜\n/rating 看自己的AQ Rating\n比赛中只返回最终判定，不给提示。")
             await _private_text(bot,uid,answer)
         elif parts[0].lower()=="join" and len(parts)==2:
-            record=store.get_contest(store.parse_id(parts[1]),bot_id=str(bot.self_id))
+            record=store.get_contest(store.resolve_id(parts[1],bot_id=str(bot.self_id)),bot_id=str(bot.self_id))
             await _private_text(bot,uid,f"{record['spec'].name} 不用提前报名，开赛后私聊 /submit A 思路，有提交就算参赛。")
         elif parts[0].lower() in {"del","delete"} and len(parts)==2:
             if not admin:
                 await contest_cmd.finish()
-            cid=store.parse_id(parts[1])
+            cid=store.deletion_target(parts[1],bot_id=str(bot.self_id),user_id=str(event.user_id),message_id=str(event.message_id))
             store.delete_contest(cid,bot_id=str(bot.self_id))
+            _name_cache.pop(cid,None)
             _cancel_judges(cid)
             for bucket in (_jobs,_runtime_jobs,_pdf_jobs,_pdf_delivery_jobs):
                 if task:=bucket.pop(cid,None):
@@ -443,18 +501,18 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
             for key in list(_retry_after):
                 if key[0]==cid:
                     _retry_after.pop(key,None)
-            await _private_text(bot,uid,f"{store.contest_id(cid)} 删掉了，会给启用algo的群发取消通知。已结算的Rating保留。")
+            await _private_text(bot,uid,f"{store.contest_code(cid)} 删掉了，会给启用algo的群发取消通知。已结算的Rating保留。")
         elif parts[0].lower() in {"skip-group","resume-group"} and len(parts)==3:
             if not admin:
                 await contest_cmd.finish()
-            cid=store.parse_id(parts[1])
+            cid=store.resolve_id(parts[1],bot_id=str(bot.self_id),include_deleted=parts[0].lower() in {"del","delete","skip-group","resume-group"})
             skip=parts[0].lower()=="skip-group"
             dispatch.set_skipped(cid,parts[2],bot_id=str(bot.self_id),skip=skip)
-            await _private_text(bot,uid,f"{store.contest_id(cid)} 群 {parts[2]} 的发送已{'暂停' if skip else '恢复'}，不影响参赛资格。")
+            await _private_text(bot,uid,f"{store.contest_code(cid)} 群 {parts[2]} 的发送已{'暂停' if skip else '恢复'}，不影响参赛资格。")
         elif parts[0].lower() in {"retry","rejudge"} and len(parts)==2:
             if not admin:
                 await contest_cmd.finish()
-            cid=store.parse_id(parts[1])
+            cid=store.resolve_id(parts[1],bot_id=str(bot.self_id),include_deleted=parts[0].lower() in {"del","delete","skip-group","resume-group"})
             if cid in _jobs:
                 raise store.ContestError("这场比赛已经有准备或重判任务在跑了。")
             if parts[0].lower()=="retry":
@@ -486,7 +544,7 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
             if item is None:
                 item=await problems.resolve_problem(identifier)
             if action=="+":
-                await problems.render_problem(record["id"],item)
+                await problems.prepare_problem(record["id"],item)
                 items=[*record["items"],item]
             else:
                 items=[it for it in record["items"] if it["uid"]!=item["uid"]]
@@ -499,17 +557,17 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
                 await contest_cmd.finish()
             spec=parse_contest_spec(text)
             record=store.create_contest(spec,bot_id=str(bot.self_id),creator_id=uid)
-            await _private_text(bot,uid,f"{spec.name} 已建立，ID {store.contest_id(record['id'])}。正在随机选题，准备好后发题单。")
+            await _private_text(bot,uid,f"{spec.name} 已建立，ID {store.contest_id(record)}。正在随机选题，准备好后发题单。")
             _track(record["id"],_prepare(bot,record))
         elif len(parts)==1:
-            cid=store.parse_id(parts[0])
+            cid=store.resolve_id(parts[0],bot_id=str(bot.self_id))
             store.start_due_contests()
             if admin:
                 record=store.select_contest(cid,bot_id=str(bot.self_id),user_id=uid)
                 await _private_text(bot,uid,store.admin_text(record,official=bool(record["official_order"]))+"\n"+dispatch.summary(cid))
             else:
                 record=store.get_contest(cid,bot_id=str(bot.self_id))
-                await _private_text(bot,uid,f"{record['spec'].name} · {store.contest_id(cid)}\n"
+                await _private_text(bot,uid,f"{record['spec'].name} · {store.contest_code(cid)}\n"
                     f"共{len(record['items'])}题，{record['spec'].duration}min。开赛后私聊 /cur A 看题、/submit A 思路 提交。")
         else:
             raise store.ContestError("命令没读懂，发 /contest help 看一下。")
@@ -538,10 +596,15 @@ async def handle_set(bot: Bot,event: MessageEvent,args: Message=CommandArg()):
         await set_cmd.finish()
     parts=args.extract_plain_text().split()
     try:
-        if len(parts)!=3 or parts[0].lower()!="rating":
-            raise store.ContestError("用法：/set rating 用户uid 新rating")
-        before,after=play.set_account_rating(str(bot.self_id),parts[1],int(parts[2]),actor_id=str(event.user_id))
-        await _event_text(bot,event,f"{parts[1]} 的AQ Rating：{before} → {after}。")
+        if len(parts)>=2 and parts[0].lower()=="rating" and parts[1].lower()=="all" and len(parts) in {2,3}:
+            value=int(parts[2]) if len(parts)==3 else store.initial_rating()
+            count=play.reset_account_ratings(str(bot.self_id),value,actor_id=str(event.user_id))
+            await _event_text(bot,event,f"{count}个人的AQ Rating统一设成{value}了。")
+        elif len(parts)==3 and parts[0].lower()=="rating":
+            before,after=play.set_account_rating(str(bot.self_id),parts[1],int(parts[2]),actor_id=str(event.user_id))
+            await _event_text(bot,event,f"{parts[1]} 的AQ Rating：{before} → {after}。")
+        else:
+            raise store.ContestError("用法：/set rating 用户uid 新rating，或 /set rating all [统一值]。")
     except (ValueError,store.ContestError) as exc:
         await _event_text(bot,event,str(exc))
     await set_cmd.finish()
@@ -549,7 +612,7 @@ async def handle_set(bot: Bot,event: MessageEvent,args: Message=CommandArg()):
 
 async def _pdf_to_groups(bot,record,groups):
     cid=record["id"]
-    pending=[gid for gid in groups if not play.delivery_sent(cid,"pdf","group:"+gid)
+    pending=[gid for gid in groups if not play.delivery_sent(cid,"pdf-v2","group:"+gid)
              and dispatch.status(cid,gid,"pdf")!="skipped"]
     if not pending or time.monotonic()<_retry_after.get((cid,"pdf-build"),0):
         return
@@ -572,7 +635,7 @@ async def _pdf_to_groups(bot,record,groups):
         _retry_after[(cid,"pdf-build")]=time.monotonic()+30
         logger.warning(f"Contest PDF failed ({type(exc).__name__})")
         if not play.delivery_sent(cid,"pdf-error",record["creator_id"]):
-            await _private_text(bot,record["creator_id"],f"{store.contest_id(cid)} 的PDF还没生成好，会自动重试；选手仍可私聊 /cur A 看题。")
+            await _private_text(bot,record["creator_id"],f"{store.contest_code(cid)} 的PDF还没生成好，会自动重试；选手仍可私聊 /cur A 看题。")
             play.mark_delivery(cid,"pdf-error",record["creator_id"])
         return
     for gid in pending:
@@ -580,8 +643,14 @@ async def _pdf_to_groups(bot,record,groups):
             continue
         try:
             store.get_contest(cid)
-            await asyncio.wait_for(booklet.upload_group_booklet(bot,gid,path,record["spec"].name),timeout=dispatch.api_timeout())
+            if play.delivery_sent(cid,"pdf","group:"+gid):
+                replacement={**record,"deleted_at":int(time.time())}
+                for reference in booklet.pending_booklet_deletions(replacement):
+                    if reference["group_id"]==gid:
+                        await asyncio.wait_for(booklet.delete_group_booklet(bot,replacement,reference),timeout=dispatch.api_timeout())
+            await asyncio.wait_for(booklet.upload_group_booklet(bot,gid,path,record["spec"].name,contest_id=cid),timeout=dispatch.api_timeout())
             play.mark_delivery(cid,"pdf","group:"+gid)
+            play.mark_delivery(cid,"pdf-v2","group:"+gid)
             dispatch.success(cid,gid,"pdf")
         except store.ContestError:
             return
@@ -590,27 +659,50 @@ async def _pdf_to_groups(bot,record,groups):
             dispatch.failure(cid,gid,"pdf")
 
 
+async def _delete_booklets(bot,record):
+    complete=True
+    cid=record["id"]
+    for reference in booklet.pending_booklet_deletions(record):
+        gid=reference["group_id"]
+        state=dispatch.status(cid,gid,"delete-pdf")
+        if state=="skipped":
+            continue
+        if state=="waiting":
+            complete=False
+            continue
+        try:
+            await asyncio.wait_for(booklet.delete_group_booklet(bot,record,reference),timeout=dispatch.api_timeout())
+            dispatch.success(cid,gid,"delete-pdf")
+        except Exception as exc:
+            logger.warning(f"Contest PDF deletion failed ({type(exc).__name__})")
+            if not dispatch.failure(cid,gid,"delete-pdf"):
+                complete=False
+    booklet.delete_local_booklet(cid)
+    return complete
+
+
 async def _maintain_contest(bot,record,groups):
     cid=record["id"]
     record=store.get_contest(cid,bot_id=str(bot.self_id),include_deleted=True)
     now=time.time()
     if record["status"]=="deleted":
         suffix="已结算的Rating保留。" if play.has_settlement(cid) else "不再接受提交，也不再滚榜和结算Rating。"
+        cleaned=await _delete_booklets(bot,record)
         if await _broadcast(bot,record,groups,"notice:cancelled",
-            f"{record['spec'].name} · {store.contest_id(cid)} 已取消。\n{suffix}"):
+            f"{record['spec'].name} · {store.contest_code(cid)} 已取消（原定{format_time(record['start_at'])}）。\n{suffix}") and cleaned:
             store.mark_maintenance_done(cid)
             play.prune_public_messages(cid)
         return
     if record["status"]=="failed":
         delivered=await _broadcast(bot,record,groups,f"notice:failed:{record['preparation_attempt']}",
-            f"{record['spec'].name} · {store.contest_id(cid)} 题目还没准备好，先暂停开赛提醒，等管理员处理。")
+            f"{record['spec'].name} · {store.contest_code(cid)} 题目还没准备好，先暂停开赛提醒，等管理员处理。")
         if delivered and now>=record["end_at"]:
             store.mark_maintenance_done(cid)
             play.prune_public_messages(cid)
         return
     if record["preparation_attempt"]>1 and record["status"]=="scheduled":
         await _broadcast(bot,record,groups,f"notice:restored:{record['preparation_attempt']}",
-            f"{record['spec'].name} · {store.contest_id(cid)} 已准备好，按原定时间开赛。")
+            f"{record['spec'].name} · {store.contest_code(cid)} 已准备好，按原定时间开赛。")
     for kind in notices.due_notices(record,now):
         await _broadcast(bot,record,groups,"notice:"+kind,notices.notice_text(record,kind))
     if record["official_order"] and not record["start_notified"]:
@@ -622,16 +714,17 @@ async def _maintain_contest(bot,record,groups):
                 _retry_after.pop(key,None)
             except Exception:
                 _retry_after[key]=time.monotonic()+30
+    names=await _contest_names(bot,cid) if record["status"] in {"running","ended"} else {}
     if record["status"] in {"running","ended"} and record["official_order"]:
         if cid not in _pdf_delivery_jobs:
             _track(cid,_pdf_to_groups(bot,record,groups),bucket=_pdf_delivery_jobs)
         if record["spec"].frozen and now>=record["spec"].freeze_at and not board.roll_complete(cid):
-            await _broadcast(bot,record,groups,"freeze",lambda:board.rank_text(cid,now=now)+"\n开始封榜，后续提交统一显示待揭晓。")
+            await _broadcast(bot,record,groups,"freeze",lambda:rendering.render_standings(cid,bot_id=str(bot.self_id),names=names))
     if record["status"]!="ended":
         return
     if not play.ready_for_publication(cid):
         if not play.delivery_sent(cid,"needs-rejudge",record["creator_id"]):
-            await _private_text(bot,record["creator_id"],f"{store.contest_id(cid)} 已结束，仍有提交在判或未确定。未确定的可用 /contest rejudge {store.contest_id(cid)} 重判，先不滚榜结算。")
+            await _private_text(bot,record["creator_id"],f"{store.contest_code(cid)} 已结束，仍有提交在判或未确定。未确定的可用 /contest rejudge {store.contest_code(cid)} 重判，先不滚榜结算。")
             play.mark_delivery(cid,"needs-rejudge",record["creator_id"])
         return
     event=board.next_roll_event(cid,now=now)
@@ -641,7 +734,7 @@ async def _maintain_contest(bot,record,groups):
         return
     if not board.roll_complete(cid):
         return
-    if not await _broadcast(bot,record,groups,"final-rank",lambda:board.rank_text(cid,final=True)):
+    if not await _broadcast(bot,record,groups,"final-rank",lambda:rendering.render_standings(cid,bot_id=str(bot.self_id),names=names,final=True)):
         return
     if not await _broadcast(bot,record,groups,"problem-ids",board.problems_text(record)):
         return
@@ -650,14 +743,7 @@ async def _maintain_contest(bot,record,groups):
     if results is None:
         return
     play.finalize_settled_contest(cid)
-    lines=[f"{record['spec'].name} · AQ Rating结算"]
-    with store.connection() as db:
-        names={row["user_id"]:row["name"] for row in db.execute("SELECT * FROM contest_display_names WHERE contest_id=?",(cid,))}
-    for uid,result in sorted(results.items(),key=lambda entry:(-entry[1]["solved"],entry[1]["penalty_seconds"],entry[0])):
-        lines.append(f"{names.get(uid,uid)}（{uid}）：{result['delta']:+d}，当前AQ {play.account_rating(str(bot.self_id),uid)}，Perf {result['performance']}")
-    if not results:
-        lines.append("本场没有有效参赛者，Rating不变。")
-    if not await _broadcast(bot,record,groups,"ratings","\n".join(lines)):
+    if not await _broadcast(bot,record,groups,"ratings",lambda:rendering.render_ratings(record,results,names)):
         return
     all_sent=True
     for uid,result in results.items():
@@ -668,15 +754,16 @@ async def _maintain_contest(bot,record,groups):
             all_sent=False
             continue
         try:
-            await _private_text(bot,uid,f"{store.contest_id(cid)} 结束了，过了{result['solved']}题。\nPerf {result['performance']}，Rating {result['delta']:+d}，当前AQ {play.account_rating(str(bot.self_id),uid)}。")
+            await _private_notice(bot,uid,await rendering.render_ratings(record,results,names,user_id=uid))
             play.mark_delivery(cid,"result",uid)
             _retry_after.pop(key,None)
         except Exception:
             all_sent=False
             _retry_after[key]=time.monotonic()+30
-    pdf_sent=all(play.delivery_sent(cid,"pdf","group:"+gid) or dispatch.status(cid,gid,"pdf")=="skipped" for gid in groups)
+    pdf_sent=all(play.delivery_sent(cid,"pdf-v2","group:"+gid) or dispatch.status(cid,gid,"pdf")=="skipped" for gid in groups)
     if all_sent and pdf_sent:
         store.mark_maintenance_done(cid)
+        _name_cache.pop(cid,None)
         play.prune_public_messages(cid)
         task=_pdf_jobs.pop(cid,None)
         if task and not task.done():

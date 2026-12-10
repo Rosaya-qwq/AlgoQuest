@@ -56,6 +56,14 @@ def connection():
         for column,default in (("cancel_notice_pending",0),("preparation_attempt",1)):
             if column not in {row["name"] for row in db.execute("PRAGMA table_info(contests)")}:
                 db.execute(f"ALTER TABLE contests ADD COLUMN {column} INTEGER NOT NULL DEFAULT {default}")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(contests)")}
+        if "public_id" not in columns:
+            db.execute("ALTER TABLE contests ADD COLUMN public_id INTEGER")
+        if "deleted_at" not in columns:
+            db.execute("ALTER TABLE contests ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0")
+        db.execute("UPDATE contests SET public_id=id WHERE public_id IS NULL")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS contest_public_ids ON contests(bot_id,public_id) WHERE status!='deleted'")
+        db.commit()
         db.executescript("""
         CREATE TABLE IF NOT EXISTS contest_rating_snapshots(
             contest_id INTEGER,user_id TEXT,rating INTEGER NOT NULL,PRIMARY KEY(contest_id,user_id));
@@ -77,8 +85,41 @@ def connection():
         db.close()
 
 
-def contest_id(value: int) -> str:
-    return f"C{value:06d}"
+def contest_id(value: int | dict) -> str:
+    number = value.get("public_id", value["id"]) if isinstance(value, dict) else value
+    return f"C{number:06d}"
+
+
+def contest_code(cid: int) -> str:
+    with connection() as db:
+        return contest_id(_get(db, cid, include_deleted=True))
+
+
+def resolve_id(text: str, *, bot_id: str, include_deleted: bool = False) -> int:
+    if include_deleted and re.fullmatch(r"[Rr][1-9][0-9]*",text.strip()):
+        with connection() as db:
+            return _get(db,int(text.strip()[1:]),str(bot_id),include_deleted=True)["id"]
+    number = parse_id(text)
+    with connection() as db:
+        row = db.execute("SELECT id FROM contests WHERE bot_id=? AND public_id=? AND status!='deleted'", (str(bot_id), number)).fetchone()
+        if row is None and include_deleted:
+            row = db.execute("SELECT id FROM contests WHERE bot_id=? AND public_id=? ORDER BY id DESC LIMIT 1", (str(bot_id), number)).fetchone()
+        if row is None:
+            raise ContestError("没找到这场比赛。")
+        return row["id"]
+
+
+def deletion_target(text: str, *, bot_id: str, user_id: str, message_id: str) -> int:
+    """A redelivered delete command must not delete a newly reused public ID."""
+    number=parse_id(text)
+    with connection() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS contest_delete_commands(bot_id TEXT,user_id TEXT,message_id TEXT,contest_id INTEGER,PRIMARY KEY(bot_id,user_id,message_id))")
+        previous=db.execute("SELECT contest_id FROM contest_delete_commands WHERE bot_id=? AND user_id=? AND message_id=?",(str(bot_id),str(user_id),str(message_id))).fetchone()
+        if previous: return previous["contest_id"]
+        row=db.execute("SELECT id FROM contests WHERE bot_id=? AND public_id=? ORDER BY CASE WHEN status='deleted' THEN 1 ELSE 0 END,id DESC LIMIT 1",(str(bot_id),number)).fetchone()
+        if row is None: raise ContestError("没找到这场比赛。")
+        db.execute("INSERT INTO contest_delete_commands VALUES(?,?,?,?)",(str(bot_id),str(user_id),str(message_id),row["id"]))
+        return row["id"]
 
 
 def parse_id(text: str) -> int:
@@ -117,10 +158,14 @@ def create_contest(spec: ContestSpec, *, bot_id: str, creator_id: str, now: int 
     with connection() as db:
         if db.execute("SELECT 1 FROM contests WHERE name_key=? AND status!='deleted'",(name_key(spec.name),)).fetchone():
             raise ContestError("这个比赛名已经用过了，换个名字，或者先删除旧比赛。")
-        overlap=db.execute("SELECT id FROM contests WHERE bot_id=? AND status!='deleted' AND start_at<? AND end_at>?",
+        overlap=db.execute("SELECT id,public_id FROM contests WHERE bot_id=? AND status!='deleted' AND start_at<? AND end_at>?",
                            (str(bot_id),spec.end_at+MIN_CONTEST_GAP_SECONDS,spec.start_at-MIN_CONTEST_GAP_SECONDS)).fetchone()
         if overlap:
-            raise ContestError(f"和 {contest_id(overlap['id'])} 的答题时间重叠或间隔不足30分钟，两场之间至少留30分钟。")
+            raise ContestError(f"和 {contest_id(overlap['public_id'])} 的答题时间重叠或间隔不足30分钟，两场之间至少留30分钟。")
+        occupied = {row[0] for row in db.execute("SELECT public_id FROM contests WHERE bot_id=? AND status!='deleted'", (str(bot_id),))}
+        public_id = 1
+        while public_id in occupied:
+            public_id += 1
         try:
             cursor = db.execute("""INSERT INTO contests
                 (bot_id,name_key,creator_id,spec,start_at,end_at,status,created_at)
@@ -129,7 +174,7 @@ def create_contest(spec: ContestSpec, *, bot_id: str, creator_id: str, now: int 
         except sqlite3.IntegrityError as exc:
             raise ContestError("这个比赛名已经用过了，换个名字，或者先删除旧比赛。") from exc
         cid = cursor.lastrowid
-        db.execute("UPDATE contests SET initial_rating=? WHERE id=?",(initial_rating(),cid))
+        db.execute("UPDATE contests SET initial_rating=?,public_id=? WHERE id=?",(initial_rating(),public_id,cid))
         db.execute("INSERT OR REPLACE INTO selections VALUES(?,?,?)", (str(bot_id), str(creator_id), cid))
         return _get(db, cid)
 
@@ -191,7 +236,7 @@ def replace_items(cid: int, items: list[dict], *, bot_id: str):
 def delete_contest(cid: int, *, bot_id: str):
     with connection() as db:
         _get(db, cid, bot_id,include_deleted=True)
-        db.execute("UPDATE contests SET status='deleted',cancel_notice_pending=1,maintenance_done=0 WHERE id=?", (cid,))
+        db.execute("UPDATE contests SET status='deleted',deleted_at=CASE WHEN deleted_at=0 THEN ? ELSE deleted_at END,cancel_notice_pending=1,maintenance_done=0 WHERE id=?", (int(time.time()),cid,))
         db.execute("DELETE FROM selections WHERE contest_id=?", (cid,))
         _clear_submission_bodies(db,cid)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contest_public_messages'").fetchone():
@@ -265,7 +310,7 @@ def ordered_items(record, *, official: bool = False):
 
 def admin_text(record, *, official: bool = False) -> str:
     spec = record["spec"]
-    lines = [f"{spec.name} · {contest_id(record['id'])}",
+    lines = [f"{spec.name} · {contest_id(record)}",
              "状态："+{"preparing":"准备中","scheduled":"待开赛","running":"进行中","ended":"已结束","failed":"准备失败"}.get(record["status"],record["status"]),
              f"北京时间 {format_time(spec.start_at)} 开始，{spec.duration} 分钟，每次未通过罚 {spec.penalty} 分钟。",
              f"最后 {min(spec.frozen,spec.duration)} 分钟封榜。" if spec.frozen else "不封榜。",
@@ -334,15 +379,15 @@ def mark_maintenance_done(cid: int):
         db.execute("UPDATE contests SET maintenance_done=1,cancel_notice_pending=0 WHERE id=?",(cid,))
 
 
-def upcoming_text(bot_id: str,*,now: int|None=None) -> str:
+def upcoming_text(bot_id: str,*,now: int|None=None,include_ended: bool=False) -> str:
     now=int(time.time()) if now is None else now
-    rows=[row for row in bot_contests(bot_id) if row["start_at"]>now]
-    lines=["接下来的比赛（北京时间）："]
+    rows=[row for row in bot_contests(bot_id) if include_ended or row["start_at"]>now]
+    lines=["全部比赛（北京时间）：" if include_ended else "接下来的比赛（北京时间）："]
     for row in rows:
         spec=row["spec"]
-        state="" if row["status"]=="scheduled" else (" · 准备失败" if row["status"]=="failed" else " · 组题中")
-        lines.append(f"{contest_id(row['id'])} · {spec.name}\n{format_time(spec.start_at)} · {spec.duration}min · {len(row['items']) or sum(spec.difficulty)}题{state}")
-    return "\n".join(lines) if rows else "暂时没有接下来的比赛。"
+        state=" · "+{"scheduled":"待开赛","failed":"准备失败","preparing":"组题中","running":"进行中","ended":"已结束"}.get(row["status"],row["status"])
+        lines.append(f"{contest_id(row)} · {spec.name}\n{format_time(spec.start_at)} · {spec.duration}min · {len(row['items']) or sum(spec.difficulty)}题{state}")
+    return "\n".join(lines) if rows else ("暂时没有比赛。" if include_ended else "暂时没有接下来的比赛。")
 
 
 def disqualified(db,cid: int,uid: str) -> bool:

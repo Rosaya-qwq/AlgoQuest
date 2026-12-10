@@ -10,7 +10,7 @@ def notice_text(record,kind: str) -> str:
     headings={"created":"有新比赛了", "day":"距离开赛还有1天", "hour":"距离开赛还有1小时",
               "five":"距离开赛还有5分钟", "start":"开赛了"}
     title=headings[kind]
-    lines=[f"{title}：{spec.name} · {contest_id(record['id'])}",
+    lines=[f"{title}：{spec.name} · {contest_id(record)}",
            f"北京时间 {format_time(spec.start_at)}，{spec.duration}min，{len(record['items']) or sum(spec.difficulty)}题。",
            f"每次未通过罚 {spec.penalty}min；最后 {min(spec.frozen,spec.duration)}min封榜。" if spec.frozen else f"每次未通过罚 {spec.penalty}min，不封榜。"]
     if kind=="start":
@@ -18,7 +18,7 @@ def notice_text(record,kind: str) -> str:
                   "请勿在群里提交，第二次群内提交会被取消本场资格。"]
     else:
         lines.append("/contest list 看赛程；开赛后私聊提交即参赛。")
-    lines.append(f"/rank {contest_id(record['id'])} 看榜。")
+    lines.append(f"/rank {contest_id(record)} 看榜。")
     return "\n".join(lines)
 
 

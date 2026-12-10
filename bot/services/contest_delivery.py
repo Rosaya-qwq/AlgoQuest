@@ -72,7 +72,7 @@ def set_skipped(cid: int,gid: str,*,bot_id: str,skip: bool):
     with connection() as db:
         _get(db,cid,bot_id,include_deleted=True)
         _schema(db)
-        for channel in ("text","pdf"):
+        for channel in (("text","pdf") if skip else ("text","pdf","delete-pdf")):
             db.execute("INSERT OR IGNORE INTO contest_group_delivery_state(contest_id,group_id,channel) VALUES(?,?,?)",(cid,str(gid),channel))
             db.execute("""UPDATE contest_group_delivery_state SET failures=0,retry_at=0,skipped=?,reason=?,notified=?,alert_retry_at=0
                 WHERE contest_id=? AND group_id=? AND channel=?""",

@@ -7,7 +7,7 @@ import os
 import random
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -421,6 +421,9 @@ class RenderedProblem:
     tutorial_text: str = ""
     render_version: int = RENDER_VERSION
     source_rating: int | None = None
+
+    statement_blocks: list[dict[str, Any]] = field(default_factory=list)
+    anonymous: bool = False
 
     @property
     def key(self) -> str:
@@ -1058,13 +1061,14 @@ async def _render_problem(
     difficulty_key: str,
     problem: ProblemRef,
     source: str = "cf",
+    *, output_dir: Path | None = None, render_image: bool = True, anonymous: bool = False,
 ) -> RenderedProblem:
-    problem_dir = _rendered_dir_for(source) / problem.safe_key
+    problem_dir = output_dir if output_dir is not None else _rendered_dir_for(source) / problem.safe_key
     metadata_path = problem_dir / "metadata.json"
     image_path = problem_dir / "combined.png"
 
     cached = _read_rendered_problem(_load_json(metadata_path))
-    if cached is not None and cached.source == source:
+    if cached is not None and cached.source == source and cached.anonymous == anonymous:
         return cached
 
     raw_html = await _fetch_problem_html(client, problem)
@@ -1110,7 +1114,7 @@ async def _render_problem(
             all_blocks.append({"type": "pre", "text": pair.get("output", "")})
     all_blocks.extend(note_blocks)
     statement_text = _blocks_to_plain_text(all_blocks)
-    ai_brief = await _generate_cached_solution_brief(
+    ai_brief = "" if anonymous else await _generate_cached_solution_brief(
         problem=problem,
         difficulty_key=difficulty_key,
         statement_text=statement_text,
@@ -1125,19 +1129,20 @@ async def _render_problem(
     from bot.services.html_render import build_html, render_html_to_png
 
     html_content = build_html(
-        title="Codeforces Practice" if source == "cf" else "AtCoder Practice",
+        title="题目" if anonymous else ("Codeforces Practice" if source == "cf" else "AtCoder Practice"),
         meta_items=[
-            ("难度", difficulty.key),
+            *(([]) if anonymous else [("难度", difficulty.key)]),
             ("时间", limits.get("time_limit") or "未知"),
             ("空间", limits.get("memory_limit") or "未知"),
         ],
         blocks=all_blocks,
         sample_pairs=[],
         image_paths=[],
-        footer_text=footer,
+        footer_text="" if anonymous else footer,
     )
 
-    await render_html_to_png(html_content, image_path)
+    if render_image:
+        await render_html_to_png(html_content, image_path)
 
     rendered = RenderedProblem(
         source=source,
@@ -1160,6 +1165,8 @@ async def _render_problem(
         tutorial_url=tutorial_url,
         tutorial_text=tutorial_text,
         render_version=RENDER_VERSION,
+        statement_blocks=all_blocks,
+        anonymous=anonymous,
     )
     _save_json(metadata_path, asdict(rendered))
     return rendered
@@ -3534,6 +3541,8 @@ def _read_rendered_problem(raw: Any) -> RenderedProblem | None:
             tutorial_url=str(raw.get("tutorial_url") or ""),
             tutorial_text=str(raw.get("tutorial_text") or ""),
             render_version=render_version,
+            statement_blocks=raw.get("statement_blocks") if isinstance(raw.get("statement_blocks"),list) else [],
+            anonymous=bool(raw.get("anonymous",False)),
         )
     except (KeyError, TypeError, ValueError):
         return None

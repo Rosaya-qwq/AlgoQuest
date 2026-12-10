@@ -57,8 +57,7 @@ async def assess_reference(ref: ProblemRef) -> int:
         return known
     from bot.services.deepseek import _config, deepseek_api_lock, deepseek_base_url, deepseek_model_for
 
-    from bot.services.ai_router import ai_available, route_completion
-    if not ai_available():
+    if not _config("DEEPSEEK_API_KEY").strip():
         raise ContestError("这题没有原站难度，需要配置 AI 后才能给无分题独立估值。")
     async with httpx.AsyncClient(
         timeout=problems.HTTP_TIMEOUT_SECONDS, follow_redirects=True,
@@ -79,7 +78,7 @@ async def assess_reference(ref: ProblemRef) -> int:
     )
     async def fallback():
         if not _config("DEEPSEEK_API_KEY"):
-            raise ContestError("GPT 不可用且未配置 DeepSeek。")
+            raise ContestError("未配置 DeepSeek。")
         async with deepseek_api_lock():
             async with httpx.AsyncClient(timeout=600) as client:
                 response=await client.post(
@@ -93,8 +92,7 @@ async def assess_reference(ref: ProblemRef) -> int:
                 if choice.get("finish_reason")=="length":
                     raise ContestError("AQ难度评估没有完整返回，稍后再试一下。")
                 return choice["message"]["content"]
-    content=await route_completion(kind="difficulty",system="根据题面估计没有原站分数的题目难度，严格输出JSON。",
-        prompt=prompt,json_output=True,fallback=fallback)
+    content=await fallback()
     payload=json.loads(content)
     return save_assessment(ref.source,ref.key,payload.get("rating"),str(payload.get("reason","")))
 
@@ -172,14 +170,26 @@ async def resolve_problem(text: str) -> dict:
     return item_from_ref(ref,await assess_reference(ref))
 
 
-async def render_problem(cid: int, item: dict) -> RenderedProblem:
-    directory=ASSET_DIR/str(cid)/re.sub(r"[^A-Za-z0-9_.-]","_",item["uid"])
+def _asset_directory(cid: int, item: dict) -> Path:
+    return ASSET_DIR/str(cid)/re.sub(r"[^A-Za-z0-9_.-]","_",item["uid"])
+
+
+async def prepare_problem(cid: int, item: dict) -> RenderedProblem:
+    """Prepare semantic content, never a screenshot, for anonymous contest output."""
+    directory=_asset_directory(cid,item)
     metadata=directory/"metadata.json"
     async with _asset_locks.setdefault(str(directory),asyncio.Lock()):
-        if metadata.is_file() and (directory/"combined.png").is_file():
-            return replace(RenderedProblem(**json.loads(metadata.read_text(encoding="utf-8"))),
-                           rating=item["rating"],difficulty=item["difficulty"],
-                           statement_image=str(directory/"combined.png"),samples_image=str(directory/"combined.png"))
+        if metadata.is_file():
+            cached=json.loads(metadata.read_text(encoding="utf-8"))
+            if cached.get("statement_text"):
+                # Old contest caches still contain the body text without the
+                # practice header. Upgrade them without OCR or another AI call.
+                if not cached.get("statement_blocks"):
+                    cached["statement_blocks"]=[{"type":"paragraph","text":cached["statement_text"]}]
+                cached.update(anonymous=True,rating=item["rating"],difficulty=item["difficulty"],
+                    statement_image=str(directory/"statement-v2.png"),samples_image=str(directory/"statement-v2.png"))
+                metadata.write_text(json.dumps(cached,ensure_ascii=False),encoding="utf-8")
+                return RenderedProblem(**cached)
         ref=ProblemRef(**item["ref"])
         ref=replace(ref,rating=item["rating"],source_rating=ref.source_rating if ref.source_rating is not None else ref.rating)
         async with httpx.AsyncClient(
@@ -187,12 +197,31 @@ async def render_problem(cid: int, item: dict) -> RenderedProblem:
             headers=problems._request_headers_for_source(ref.source),
             **problems._problem_httpx_proxy_kwargs(),
         ) as client:
-            rendered=await problems._render_problem(client,item["difficulty"],ref,source=ref.source)
-        directory.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(rendered.statement_image,directory/"combined.png")
-        rendered=replace(rendered,statement_image=str(directory/"combined.png"),samples_image=str(directory/"combined.png"),rating=item["rating"])
+            rendered=await problems._render_problem(client,item["difficulty"],ref,source=ref.source,
+                output_dir=directory,render_image=False,anonymous=True)
+        rendered=replace(rendered,statement_image=str(directory/"statement-v2.png"),samples_image=str(directory/"statement-v2.png"))
         metadata.write_text(json.dumps(asdict(rendered),ensure_ascii=False),encoding="utf-8")
         return rendered
+
+
+async def render_problem(cid: int, item: dict) -> RenderedProblem:
+    rendered=await prepare_problem(cid,item)
+    path=Path(rendered.statement_image)
+    directory=_asset_directory(cid,item)
+    async with _asset_locks.setdefault(str(directory),asyncio.Lock()):
+        if not path.is_file():
+            from bot.services.html_render import build_html,render_html_to_png
+            from bot.services.contest_store import get_contest
+            from bot.services.contest_config import problem_label
+            try:
+                order=get_contest(cid)["official_order"]
+                title=problem_label(order.index(item["uid"])+1)+" 题"
+            except (ValueError,KeyError):
+                title="题目"
+            document=build_html(title=title,blocks=rendered.statement_blocks,
+                meta_items=[("时间",rendered.time_limit),("空间",rendered.memory_limit)])
+            await render_html_to_png(document,path)
+    return rendered
 
 
 @dataclass(frozen=True)
@@ -210,7 +239,7 @@ class ContestJudgeResult:
 async def judge_submission(cid: int, item: dict, solution: str) -> ContestJudgeResult:
     from bot.services.submission import review_submission
 
-    problem=await render_problem(cid,item)
+    problem=await prepare_problem(cid,item)
     review=await review_submission(
         problem=problem,problem_statement=problem.statement_text,user_solution=solution,
         tutorial_text=problem.tutorial_text,tutorial_url=problem.tutorial_url,

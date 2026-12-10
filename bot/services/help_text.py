@@ -4,7 +4,7 @@ from bot.services.group_config import GroupConfig
 from bot.services.branding import app_name
 
 
-ADMIN_HELP_TEXT = """/set rating <uid> <整数> - 超管设置用户AQ Rating\n/contest help - 私聊建赛、修改题单和删除比赛\n/giveup <cf|at> <难度> - 直接放弃这题，发题解，再换一道
+ADMIN_HELP_TEXT = """/set rating <uid> <整数> - 超管设置用户AQ Rating\n/set rating all [整数] - 超管统一重置所有已知用户Rating\n/contest help - 私聊建赛、修改题单和删除比赛\n/contest list all - 超管看包括结束场次的全部比赛\n/giveup <cf|at> <难度> - 直接放弃这题，发题解，再换一道
 /rank - 看AQ排行榜，群管理也能用
 /pass <cf|at> <难度> - 管理员引用用户提交，直接判过并记录解题数
 /add <uid> - 拉黑这个用户

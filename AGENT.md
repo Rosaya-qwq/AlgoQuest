@@ -43,21 +43,18 @@
 
 ### Contest / Duel Rating 核心
 
-- 普通rank由ranklist.py聚合练习成功解题计数与当前bot的contest_accounts；按整数AQ Rating降序，再按IMP/H/M/E/CI计数向量降序，二者相同共享名次。未有账户的练习用户按AQ_INITIAL_RATING（默认1500）展示，不因看榜创建账户/报名。0AC参赛者/人工设分账户可上榜，排除Bot自身，不串其他Bot的AQ账户。个人卡片、前30昵称/头像来源与全榜同源，图片显示AQ；比赛ID榜继续ACM。练习users.json仍不存Rating。
+- 最新用户规则（2026-12-10）：个人Rating改为CF式评级，不再强制零和。rating.py保留绝对Perf（只看题目难度/二元AC）与校验/包装；cf_rating.py按赛前Rating算seed，以实际名次与seed几何均值反求目标分，折半并进行CF式抗通胀修正。参考https://codeforces.com/blog/entry/20762；Rating、Perf、最终delta均整数，中间使用浮点，不再使用旧两两K/(N-1)转移与Perf倍率。
+- 排名比较通过数降序、总罚时升序、最后一次首次AC的收件时刻升序，三项同则并列；未AC题的时间/失败次数不影响Perf。封榜的隐藏成绩和最后AC时刻不能进入公开榜。
+- 普通rank由ranklist.py聚合练习过题计数与当前Bot的contest_accounts：AQ Rating降序，接着IMP/H/M/E/CI向量降序；默认初始1500。练习users.json不存Rating，看榜不创建账户；排除Bot自身，不串其他Bot账户。
+- /set rating UID integer改分；/set rating all [integer]统一重置所有已知练习/评级用户，省略值使用初始分，原子操作并留审计记录，不更改已开始比赛的快照。已结算比赛删除不回滚分数。
+- rank:self为大头像、用户名、AQ分数、名次、总通过数及五档数量的信息卡；rating_colors.py按AQ五档为分数着色。user_names.py只使用QQ用户名（get_stranger_info.nickname / sender.nickname），不使用群名片；10min缓存保存于data/users/names.sqlite3。提交时同步记录事件用户名，不为查名字阻塞收件/判题顺序。
+- 测试test_rating.py、test_contest_v2.py与完整pytest；scripts.simulate_rating跑20人、2/20/200人和100场离线模拟，不能写真实玩家数据或调用真实QQ/AI。
 
-- `bot/services/rating.py` 为纯计算，不依赖 NoneBot、环境、网络或存储。Perf 与比赛名次独立：`estimate_performance` 用所有题目难度和二元 AC 结果估计整数 Perf；`standing_from_results` 只累加 AC 题罚时，未通过的次数与罚时完全忽略。
-- `calculate_rating_changes` 按通过数降序、AC 总罚时升序比较每一对，排名高者加、低者减，同名次不交换。Perf 只用连续 sigmoid 倍率调幅，默认 floor=.25；必须固定赛前 Rating、共用 K/(N-1)、成对转移，并统一整数配平以严格零和。
-- `rate_contest` 包装两层，2 人直接复用为 Duel。后续持久化必须与练习 users.json 隔离，练习迁移会删除旧 rating 字段；不要顺手重新给 /submit 加分。
-- 修改计算后跑 `tests/test_rating.py` 和 `python -m scripts.simulate_rating`。模拟输出在 data/simulations/rating/，覆盖 20 人场、2/20/200 人规模、连续 100 场、4 难题高 Perf 输给 5 简单题低 Perf，以及零和/整数/幅度上限。不接真实 QQ、不读写真实选手分数。
+### DeepSeek 接入与私有目录
 
-### 统一 AI 路由与本地凭据
-
-- 最新授权：GPT 使用 ChatGPT/Codex 订阅额度，所有AI入口优先GPT，额度不足回退DeepSeek。用户允许用当前账号做少量验证，不能消耗大量额度；当前账号授权只放在项目 .private/codex 内的独立 GPT_CODEX_HOME，不能修改个人全局Codex登录。
-- **最新授权：用户要求账号、节点、程序统一放项目 .private/，并让本地同步脚本支持显式 --push --private 上传必要文件。Git 始终忽略 .private/，普通同步仍不得传私密目录；只有明确使用 --private 才传 bin/、codex/auth.json、proxy/node.json，不传缓存/日志/PID。当前轮只改脚本与本地目录，没有实际连接/上传服务器。** .env 本地、.env.example 无凭据。相对路径以 PROJECT_ROOT 解析，不能按临时 Codex cwd 解析。
-- bot/services/ai_router.py 通过官方 Codex app-server stdio 协议读取 account/rateLimits/read 和发起临时无工具对话；每次请求前检查指定quota桶primary/secondary最小剩余值，默认>=10%。未知/不足/禁用/异常回退DeepSeek；额外credits和重置券不能绕过阈值。
-- 翻译/题解位于 deepseek.py，判题位于 submission.py，无分题估值在 contest_problems.py，均通过 route_completion；旧DeepSeek代码是fallback。新增AI请求也必须接同一路由，不能另写绕过阈值的GPT客户端。
-- scripts/ai_setup.py 提供官方CLI/代理核下载校验、独立设备登录、额度查询、本机单节点代理启动/检查/停止。ai_setup 没有上传功能；本地 .sync_vlab/sync.py 的 --private 才允许显式同步私密文件，工具和平台凭据始终排除。默认 .env 仍按原要求上传，可加 --keep-env 保留服务器 Token。登录链接/一次性码应由用户在实际机器终端获取，不记录或提交。Windows使用原生codex.exe，Linux用原生codex，避免跨WSL误用登录。
-- tests/conftest.py 默认关闭真实GPT，路由测试只能mock；运行真实Bot或向QQ发测试消息仍禁止。测试账号只进行少量合成题判题验证。修改路由后跑 tests/test_ai_router.py 和全套 pytest。
+- 用户已要求删除GPT接入：翻译、练习/比赛判题、题解与无分题估值直接调用DeepSeek；无额度查询、订阅路由、Codex子进程或专用代理程序。原ai_router.py、scripts/ai_setup.py和对应测试已删除，.env与示例移除GPT_/AI_PROXY_字段。
+- .env、data、.private、.sync_vlab始终不进Git。原独立账号文件不读取、不上传；.private/backups保留用户要求下载的data归档，不得因清理旧集成删除归档或个人Codex环境。本地同步工具移除--private参数，始终排除.private，平台凭据仍在Windows账户加密库。
+- 修改AI判题/题解后跑tests/test_submission.py、tests/test_tutorials.py、tests/test_solutions.py，均使用mock，不向真实联系人发送测试消息。
 
 ### AQ 与建赛（当前阶段）
 
@@ -66,30 +63,21 @@
 - `contest_config.py`：超管私聊 `/contest name:... times:YYYY/MM/DD,HH:MM difficulty:[1,1,1,1,1]`，默认 60 分钟、罚 5 分钟，北京时间。例子从 `ALGOQUEST_CONTEST_HELP_EXAMPLE` 读取。
 - `contest_store.py`：SQLite、唯一比赛名、自动 ID、管理员选中/增删/重试；管理员列表为文字并按 AQ 难度排序。开始时仅洗牌一次、快照赛前 Rating；墙钟到开赛时间即锁配置，不等轮询。
 - `contest_problems.py`：CF/AT 随机混选，仅 AQ 参与分组。有分题统一固定映射，无分题才进行内容估值。准备完整题面后才置 scheduled，比赛素材隔离于练习清理目录，比赛题目难度固定。
-- `bot/plugins/contest.py`、`contest_play.py` 已包含报名/私聊提交/结算草稿。用户已要求继续实现完整Contest流程，包含默认15min封榜、群公告/PDF、无ID提交、ACM滚榜和改分。不得启动真实 Bot 或给 QQ 联系人发测试消息。
-- 后续要求：选手只能私聊报名和交题；宽松判题，只返回最终 AC/未通过/暂未判定，不给提示；自己的同题同场链式引用；收件时刻计罚时，未通过不计罚时；不确定结果阻断结算并可重判；结算严格幂等零和，原文在最终结算持久化后清理。
+- `bot/plugins/contest.py`、`contest_play.py` 包含报名/私聊提交/结算完整流程。用户已要求继续实现完整Contest流程，包含默认15min封榜、群公告/PDF、无ID提交、ACM滚榜和改分。不得启动真实 Bot 或给 QQ 联系人发测试消息。
+- 后续要求：选手只能私聊报名和交题；宽松判题，只返回最终 AC/未通过/暂未判定，不给提示；自己的同题同场链式引用；收件时刻计罚时，未通过不计罚时；不确定结果阻断结算并可重判；结算严格幂等，采用CF式评级，原文在最终结算持久化后清理。
 - 数据在 data/contests/contests.sqlite3 与 data/aq_rating/ratings.sqlite3，不可混入会清理 Rating 的练习 users.json。改动跑 tests/test_contest.py、tests/test_rating.py 和全套 pytest；模拟仅用临时库/模拟输出，不修改真实选手数据。
 
-### Contest 完整流程（2026-12-09）
+### Contest 完整流程（2026-12-10更新）
 
-- 最新明确规则：同Bot答题时段不重叠，SQLite BEGIN IMMEDIATE中检查；无ID /submit A 思路、/cur A 绑定唯一进行中的比赛，大小写A-Z/a-z共52题。/rank 和/ranklist 的比赛榜必须指定ID，空/rank保留练习榜。
-- contest_config.py 新参数 frozen 默认15min（短赛取min(15,duration)），0禁封榜；比赛默认60min/罚5min，建赛示例同步.env及.env.example。初始个人Rating由 AQ_INITIAL_RATING 默认1500，SQLite保存比赛初始值和全账户赛前快照，/set rating改分不能追改该快照。
-- contest_notices.py纯调度：创建、1d/1h/5min、开赛。只通知Bot实际加入且algo启用的群；后台0.5s触发，提醒窗口60s不补发过期倒计时。群发送和PDF/判题独立任务，不能在主调度循环里阻塞几分钟导致漏通知。
-- contest_booklet.py复用预渲染PNG生成匿名分页A4 PDF（不重新调用AI）；长题优先空行切页、题号只A-Z/a-z，原题ID直到最终公开。Playwright本地文件加载，禁止远端资源；与PNG渲染共用_render_lock。QQ get_group_root_files/create_group_file_folder/upload_group_file 放contest子文件夹，filename比赛名.pdf。真实QQ测试仍禁止，文件API仅mock，真实本机PDF已验证。
-- 第一条有效私聊提交自动参赛，0AC仍Rated；只预报名/看题不计。群里比赛/submit跨群累计两次DQ，每次MessageSegment.at(uid)，消息ID幂等不重复警告。DQ从榜单与Elo排除，未决记录不阻塞结算。普通聊天或无效标号不可误罚。
-- contest_board.py：ACM整分钟首次AC+此前明确WA*penalty，未AC罚时0；封榜后只?N，隐藏AC/WA；resolve从当前榜尾选隐藏单元格，每步更新名次，每条间隔>=5s。pending事件/揭晓集/下次时间持久化；全部揭晓解榜，最终榜->原题IDs->Rating，只有published标志允许settle，绝不能提前加分。
-- contest_play.py：有效参赛=实际提交且非DQ，引用同作者同场同题。首次AC之前的PENDING/UNCERTAIN都会阻止揭晓/结算，之后的无关未决不阻塞。只有超管赛后重判未确定提交；已公开禁止重判。结果发布后清原文，所有公告完成后清正文，保留成绩/幂等标志。
-- bot/plugins/contest.py负责新/rating及超管/set rating，既有submit/cur/rank插件在练习权限判断之前分流比赛命令（私聊无需init），ranklist为rank别名。get_group_list只读缓存过滤Bot不在的群，公开消息按段确认并冻结正文以便失败重试。
-- 测试：tests/test_contest.py旧契约已更新；test_contest_lifecycle.py含20人完整离线场、0AC/DQ/零和、通知/权限/封榜不泄露/发布顺序；test_contest_booklet.py含真实Chromium五页PDF、文件夹API与换服务器缓存路径。全部用临时库/合成输入，不跑真实启动、不发QQ、不调用真实AI。
-
-### Contest 审计修复（2026-12-10）
-
-- 用户已确定：上一场正式结束到下一场开始至少30分钟，在建赛的BEGIN IMMEDIATE事务中双向检查，恰好30分钟允许；删除释放时间段。滚榜/结算能否在间隔内结束由用户安排，不自动延迟已经公告的开赛时间。
-- contest.py用_judge_jobs/_judge_rows跟踪每条私聊和重判任务；等待用户锁后再次检查持久化资格。AC事务中将同人同题后续PENDING/UNCERTAIN置CANCELLED、清正文并取消对应子任务，不发额外判定、不计WA；更早的UNCERTAIN保留，可能影响首次AC与罚时。DQ取消该选手在本场的任务，删赛取消全场准备/判题/维护/PDF。真正的调用方/关机取消继续抛CancelledError、保留UNCERTAIN，不能触发AI fallback或将CANCELLED复活。榜单忽略CANCELLED。
-- contest_delivery.py持久化每场/每群/文字或PDF通道的失败计数、重试时间、暂停和创建者告警确认。默认实际失败3次暂停本场该通道，重试间隔30秒、单次API超时10秒；.env与示例均可配置。成功完整发送事件才清连续失败数，分段成功不能清计数。暂停群视为不阻塞发布，但绝不冒记送达或DQ选手。超管私聊skip-group/resume-group可同时暂停/恢复两个通道，恢复从当前滚榜进度继续，完成后只补最终公开结果。告警异步重试，创建者离线不阻塞Rating。
-- failed不再发倒计时，失败公告按preparation_attempt区分；retry成功可发恢复公告。滚榜完成后禁止补发开始封榜。/contest del（别名delete）存在且可重复调用；取消公告待办持久化并能在重启后补发，赛程/榜单不显示已删比赛。已结算Rating不回滚，未结算不再结算；删除清无用正文，不删除成绩/幂等审计记录。
-- 回归测试用临时数据库/模拟Bot/模拟AI覆盖并发AC、重判、DQ/删赛、关机取消、故障群、分段与超时、恢复、异常公告、30分钟排期；禁止启动真实Bot或给真实QQ/AI发测试请求。
-- 仍需真实环境联调：SnowLuma临时私聊、群文件上传、真实AI比赛评审、桥接断线恢复。可后补的管理体验：改比赛时间/时长/封榜参数、撤销DQ、人工更正AC/WA；已结算比赛作废与重算需另定规则。
+- contest_store.py为每场分配永不复用的内部id，public_id对外显示C000001。用户删除可结束场次；回收最小空闲public_id，但旧记录/结算不挪用。外部输入由resolve_id解析到内部id，任务、资产、提交、审计使用内部id。deletion_target按Bot/作者/消息ID去重，重发旧删除命令不能删掉复用编号的新场。/contest list all限超管，包含已结束的未删除比赛。
+- 两场正式答题时段至少间隔30分钟；不自动延迟公告时间来等滚榜。建赛默认60min/罚5min/最后15min封榜（短赛取min，0不封）；CF/AT按AQ固定映射混选。管理员题单文字排序；开赛一次性随机正式顺序A-Z/a-z，私聊/cur A、/submit A 思路，无需init。群内交题@提醒，第二次DQ，重复事件幂等。
+- prepare_problem只准备语义正文/样例/原题插图，不先渲染PNG。比赛资产隔离在contests/assets；私聊cur按正式字母渲染匿名statement-v2.png，去掉题源、难度、模型页脚。contest_booklet.py把所有正文直接排为一份A4 HTML并输出booklet-v2.pdf，公式用缓存MathJax SVG，文字可选取；仅题目原有插图为位图，不拼接整张题面截图。旧缓存正文可升级，旧v1 PDF不作为新版本命中。
+- 群文件contest/比赛名称.pdf上传记录file_id/busid/folder；删除比赛后台删除对应群PDF及本地booklets目录。新文件按精确ID删除，旧无ID文件需上传时间及实际PDF内容hash匹配，避免误删重名新文件；清本地PDF前持久化hash供重试。删除失败有持久化退避和创建者告警，不因单群失败卡住其他比赛。
+- contest_board.py保持ACM冻结/持久化滚榜：+0表示无失败的AC，未AC罚时0；隐藏提交只显示?N。滚榜仍是文字、每条至少5s，从榜尾逐步揭晓；最终榜和Rating结算改图片，由contest_render.py经共享HTML渲染器生成彩色表格，昵称从user_names获取。去掉ACM规则行和符号说明段。
+- 发布顺序仍是最终榜图片→原题ID文字→Rating结算图片→个人结算图片；只有published允许幂等结算，不提前加分。图公告的HTML/路径/summary与每群送达标志持久化，重试不改冻结正文。所有SQL只保存必要成绩和确认，结算/DQ/删除清原始提交正文。
+- 同人同题AC后原子取消更晚PENDING/UNCERTAIN并终止对应子任务，不发额外判定、不计WA；更早未决仍可能影响首次AC与罚时。DQ取消该人本场任务；删赛取消准备/判题/维护/PDF。真正调用方/关机取消传播CancelledError并保持UNCERTAIN，不能把CANCELLED复活。
+- contest_delivery.py对文字/PDF/删除PDF分别持久化失败计数、重试时间、暂停与告警确认；默认失败3次暂停对应群本场通道，30s退避、API超时10s。skip-group/resume-group不取消参赛资格；恢复从当前进度继续。失败准备不发倒计时，重试成功恢复；滚榜完成不再补发开始封榜。
+- 回归只使用临时数据库/合成输入/模拟Bot；真实Chromium PDF和榜单已纳入测试。部署授权见下方一键部署；禁止用真实QQ发测试消息。
 
 ### 个人消息与收藏
 

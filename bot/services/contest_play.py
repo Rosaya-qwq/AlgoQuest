@@ -175,7 +175,7 @@ def _results_for_user(db,record,user_id: str):
                 unresolved=True
         if accepted:
             penalty=((accepted["received_at"]-record["start_at"])//60)*60+before_wrong*spec.penalty*60
-            output[item["uid"]]=ProblemResult(True,penalty)
+            output[item["uid"]]=ProblemResult(True,penalty,accepted["received_at"]-record["start_at"])
         else:
             output[item["uid"]]=ProblemResult(False)
         uncertain |= unresolved
@@ -183,7 +183,7 @@ def _results_for_user(db,record,user_id: str):
 
 
 def settle_contest(cid: int):
-    """Apply each zero-sum settlement once; uncertain/pending judging blocks it."""
+    """Apply each CF-style settlement once; uncertain/pending judging blocks it."""
     with connection() as db:
         _schema(db)
         record=_get(db,cid)
@@ -206,6 +206,9 @@ def settle_contest(cid: int):
         payload={uid:asdict(change) for uid,change in changes.items()}
         for uid,change in changes.items():
             db.execute("INSERT OR IGNORE INTO contest_accounts VALUES(?,?,?)",(record["bot_id"],uid,record["initial_rating"]))
+            before=db.execute("SELECT rating FROM contest_accounts WHERE bot_id=? AND user_id=?",(record["bot_id"],uid)).fetchone()["rating"]
+            payload[uid]["before_rating"]=int(before)
+            payload[uid]["new_rating"]=int(before)+change.delta
             db.execute("UPDATE contest_accounts SET rating=rating+? WHERE bot_id=? AND user_id=?",
                        (change.delta,record["bot_id"],uid))
         db.execute("INSERT INTO contest_settlements(contest_id,results) VALUES(?,?)",(cid,json.dumps(payload)))
@@ -371,3 +374,21 @@ def set_account_rating(bot_id: str,user_id: str,value: int,*,actor_id: str):
         db.execute("CREATE TABLE IF NOT EXISTS contest_rating_adjustments(bot_id TEXT,user_id TEXT,actor_id TEXT,before_rating INTEGER,after_rating INTEGER,created_at INTEGER)")
         db.execute("INSERT INTO contest_rating_adjustments VALUES(?,?,?,?,?,?)",(str(bot_id),str(user_id),str(actor_id),before,value,int(time.time())))
         return before,value
+
+
+def reset_account_ratings(bot_id: str,value: int,*,actor_id: str) -> int:
+    """Reset known users atomically; preserve settlements and start snapshots."""
+    if type(value) is not int or abs(value)>1000000:
+        raise ContestError("Rating 填 -1000000 到 1000000 之间的整数。")
+    from bot.services.submission import _load_stats
+    users=set(_load_stats().get("users",{}))
+    users.discard(str(bot_id))
+    with connection() as db:
+        users.update(row["user_id"] for row in db.execute("SELECT user_id FROM contest_accounts WHERE bot_id=? AND user_id!=?",(str(bot_id),str(bot_id))))
+        db.execute("CREATE TABLE IF NOT EXISTS contest_rating_adjustments(bot_id TEXT,user_id TEXT,actor_id TEXT,before_rating INTEGER,after_rating INTEGER,created_at INTEGER)")
+        for uid in sorted(users):
+            old=db.execute("SELECT rating FROM contest_accounts WHERE bot_id=? AND user_id=?",(str(bot_id),uid)).fetchone()
+            before=old["rating"] if old else initial_rating()
+            db.execute("INSERT OR REPLACE INTO contest_accounts VALUES(?,?,?)",(str(bot_id),uid,value))
+            db.execute("INSERT INTO contest_rating_adjustments VALUES(?,?,?,?,?,?)",(str(bot_id),uid,str(actor_id),before,value,int(time.time())))
+    return len(users)

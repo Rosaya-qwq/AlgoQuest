@@ -86,11 +86,15 @@ def plugin(game,monkeypatch):
         driver=nonebot.get_driver()
     monkeypatch.setattr(driver.config,"superusers",{"90001"})
     mod=importlib.import_module("bot.plugins.contest")
-    for name in ("_jobs","_runtime_jobs","_pdf_jobs","_pdf_delivery_jobs","_judge_jobs","_judge_rows","_delivery_alert_jobs","_user_locks","_retry_after","_group_cache"):
+    for name in ("_jobs","_runtime_jobs","_pdf_jobs","_pdf_delivery_jobs","_judge_jobs","_judge_rows","_delivery_alert_jobs","_user_locks","_retry_after","_group_cache","_name_cache"):
         monkeypatch.setattr(mod,name,{})
     async def api(api_name,**kwargs):
         if api_name=="get_group_list":
             return [{"group_id":111},{"group_id":222},{"group_id":333}]
+        if api_name=="get_stranger_info":
+            return {"nickname":f"蓝毛{kwargs['user_id']}"}
+        if api_name=="get_group_files_by_folder":
+            return {"files":[]}
         if api_name=="get_group_root_files":
             return {"folders":[{"folder_name":"contest","folder_id":"folder-contest"}]}
     bot=SimpleNamespace(self_id="10000",call_api=AsyncMock(side_effect=api),send=AsyncMock())
@@ -102,6 +106,13 @@ def plugin(game,monkeypatch):
     pdf.write_bytes(b"%PDF-test")
     monkeypatch.setattr(booklet,"render_booklet",AsyncMock(return_value=pdf))
     monkeypatch.setattr(mod.problems,"judge_submission",AsyncMock(return_value=mod.problems.ContestJudgeResult("INCOMPLETE",False)))
+    from bot.services import contest_render
+    monkeypatch.setattr(contest_render,"BOARD_DIR",game.tmp/"boards")
+    monkeypatch.setattr(booklet,"BOOKLET_DIR",game.tmp/"booklets")
+    async def draw(document,path,**kwargs):
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(b"mock-png")
+    monkeypatch.setattr(contest_render,"render_html_to_png",draw)
     return mod,bot
 
 
@@ -201,7 +212,7 @@ def test_resolver_is_bottom_up_durable_and_five_seconds_between_steps(game):
     assert board.next_roll_event(game.cid) is None and board.roll_complete(game.cid)
     board.mark_published(game.cid)
     results=play.settle_contest(game.cid)
-    assert sum(row["delta"] for row in results.values())==0
+    assert sum(row["delta"] for row in results.values())<=0
     assert "最终榜" in board.rank_text(game.cid)
 
 
@@ -245,7 +256,7 @@ def test_short_private_submit_has_no_id_enrolls_and_sends_only_final_verdict(plu
     mod,bot=plugin
     start(game)
     asyncio.run(mod.try_submit(bot,incoming("/submit A outline"),"A outline"))
-    assert bot.call_api.await_count==1
+    assert sum(call.args[0]=="send_private_msg" for call in bot.call_api.call_args_list)==1
     assert str(bot.call_api.call_args.kwargs["message"])=="未通过"
     assert store.is_registered(game.cid,"101")
 
@@ -316,6 +327,7 @@ def test_publication_order_final_rank_then_problem_ids_then_rating(plugin,game):
     end(game)
     # Packet was already uploaded during the contest.
     play.mark_delivery(game.cid,"pdf","group:111")
+    play.mark_delivery(game.cid,"pdf-v2","group:111")
     async def run():
         for _ in range(12):
             await mod._maintain_contest(bot,store.get_contest(game.cid),["111"])
@@ -331,7 +343,7 @@ def test_publication_order_final_rank_then_problem_ids_then_rating(plugin,game):
     assert final<ids<rating
     assert not any("CF1A" in text for text in sent[:ids])
     before={uid:play.account_rating("10000",uid) for uid in ["101","102"]}
-    assert sum(before.values())==3000
+    assert sum(before.values())==2998
     play.settle_contest(game.cid)
     assert {uid:play.account_rating("10000",uid) for uid in before}==before
     with store.connection() as db:
@@ -362,7 +374,7 @@ def test_real_command_handlers_route_contest_before_private_practice_permissions
     assert "实时榜" in str(bot.call_api.call_args.kwargs["message"])
 
 
-def test_twenty_player_offline_full_lifecycle_is_zero_sum_and_excludes_dq(plugin,game,monkeypatch):
+def test_twenty_player_offline_full_lifecycle_uses_cf_rating_and_excludes_dq(plugin,game,monkeypatch):
     mod,bot=plugin
     store.replace_items(game.cid,[task(i) for i in range(1,6)],bot_id="10000")
     for gid in [111,222]:
@@ -397,13 +409,13 @@ def test_twenty_player_offline_full_lifecycle_is_zero_sum_and_excludes_dq(plugin
         total=db.execute("SELECT sum(rating) FROM contest_accounts WHERE bot_id='10000'").fetchone()[0]
         assert not db.execute("SELECT 1 FROM contest_submissions WHERE solution!=''").fetchone()
     assert len(results)==19 and "119" not in results
-    assert sum(row["delta"] for row in results.values())==0 and total==20*1500
+    assert total==20*1500+sum(row["delta"] for row in results.values())
     assert any(row["solved"]==0 for row in results.values())
-    assert max(abs(row["delta"]) for row in results.values())<=64
+    assert max(abs(row["delta"]) for row in results.values())<1200
     assert play.account_rating("10000","119")==1500
     group_calls=[call for call in bot.call_api.call_args_list if call.args[0]=="send_group_msg"]
     texts=[str(call.kwargs["message"]) for call in group_calls]
-    assert any("开始封榜" in text for text in texts) and any("滚榜" in text for text in texts)
+    assert any("封榜中" in text for text in texts) and any("滚榜" in text for text in texts)
     uploads=[call for call in bot.call_api.call_args_list if call.args[0]=="upload_group_file"]
     assert {call.kwargs["group_id"] for call in uploads}=={111,222}
 
@@ -454,8 +466,8 @@ def test_first_ac_cancels_only_later_same_user_problem_without_reply_or_model(pl
     rows=verdicts(game.cid)
     assert [row["verdict"] for row in rows]==["ACCEPTED","CANCELLED","ACCEPTED","ACCEPTED"]
     assert rows[1]["solution"]==""
-    assert bot.call_api.await_count==3
-    assert all(str(call.kwargs["message"])=="AC" for call in bot.call_api.call_args_list)
+    assert sum(call.args[0]=="send_private_msg" for call in bot.call_api.call_args_list)==3
+    assert all(str(call.kwargs["message"])=="AC" for call in bot.call_api.call_args_list if call.args[0]=="send_private_msg")
 
 
 def test_rejudge_preserves_earlier_uncertain_but_ac_cancels_later_uncertain(plugin,game,monkeypatch):
@@ -553,7 +565,7 @@ def test_real_caller_cancellation_propagates_and_shutdown_recovers_uncertain(plu
             await queued
     asyncio.run(run())
     assert {row["verdict"] for row in verdicts(game.cid)}=={"UNCERTAIN"}
-    bot.call_api.assert_not_called()
+    assert not any(call.args[0].startswith("send_") for call in bot.call_api.call_args_list)
 
 
 def test_gap_checked_in_both_scheduling_directions_and_delete_frees_slot(game):
@@ -597,13 +609,14 @@ def test_delivery_failure_backoff_persists_and_partial_chunks_do_not_reset(plugi
     assert dispatch.status(game.cid,"222","pdf")=="ready"
 
 
-def test_permanently_failing_group_does_not_block_rolling_or_zero_sum_rating(plugin,game,monkeypatch):
+def test_permanently_failing_group_does_not_block_rolling_or_cf_rating(plugin,game,monkeypatch):
     mod,bot=plugin
     start(game)
     submit(game,101,1,50)
     submit(game,102,2,52,verdict="WRONG_ANSWER")
     end(game)
     play.mark_delivery(game.cid,"pdf","group:111")
+    play.mark_delivery(game.cid,"pdf-v2","group:111")
     async def api(name,**kwargs):
         if kwargs.get("group_id")==222:
             raise RuntimeError("group unavailable")
@@ -623,7 +636,7 @@ def test_permanently_failing_group_does_not_block_rolling_or_zero_sum_rating(plu
         assert store.get_contest(game.cid)["maintenance_done"]
     asyncio.run(run())
     assert play.has_settlement(game.cid)
-    assert sum(play.account_rating("10000",uid) for uid in ["101","102"])==3000
+    assert sum(play.account_rating("10000",uid) for uid in ["101","102"])==2998
     assert dispatch.status(game.cid,"222")=="skipped"
     assert dispatch.status(game.cid,"222","pdf")=="skipped"
     assert not dispatch.pending_alerts("10000")
@@ -655,6 +668,7 @@ def test_skip_resume_permissions_and_no_stale_freeze_after_completion(plugin,gam
         await command("resume-group C000001 111")
         assert not store.get_contest(game.cid)["maintenance_done"]
         play.mark_delivery(game.cid,"pdf","group:111")
+        play.mark_delivery(game.cid,"pdf-v2","group:111")
         await mod._maintain_contest(bot,store.get_contest(game.cid),["111"])
     asyncio.run(run())
     texts=[str(call.kwargs["message"]) for call in bot.call_api.call_args_list if call.args[0]=="send_group_msg"]
@@ -760,6 +774,28 @@ def test_cancelled_runs_do_not_inflate_hidden_attempt_count(plugin,game):
     assert play.submission_cancelled(later["id"])
 
 
+def test_old_pdf_replaced_once_before_marking_semantic_version(plugin,game,monkeypatch):
+    mod,bot=plugin
+    play.mark_delivery(game.cid,"pdf","group:111")
+    reference={"group_id":"111","file_id":"legacy-file"}
+    monkeypatch.setattr(booklet,"pending_booklet_deletions",lambda record:[reference])
+    deletion=AsyncMock()
+    upload=AsyncMock()
+    monkeypatch.setattr(booklet,"delete_group_booklet",deletion)
+    monkeypatch.setattr(booklet,"upload_group_booklet",upload)
+    async def run():
+        await mod._pdf_to_groups(bot,game.record,["111"])
+        await mod._pdf_jobs[game.cid]
+        await mod._pdf_to_groups(bot,game.record,["111"])
+        assert play.delivery_sent(game.cid,"pdf-v2","group:111")
+        await mod._pdf_to_groups(bot,game.record,["111"])
+    asyncio.run(run())
+    deletion.assert_awaited_once()
+    upload.assert_awaited_once()
+    assert deletion.call_args.args[2]==reference
+    assert upload.call_args.kwargs["contest_id"]==game.cid
+
+
 def test_rejudge_cancels_snapshot_entries_after_earlier_rejudge_ac(plugin,game,monkeypatch):
     mod,bot=plugin
     start(game)
@@ -786,6 +822,7 @@ def test_resume_during_rolling_keeps_cursor_and_does_not_replay_old_events(plugi
     dispatch.set_skipped(game.cid,"111",bot_id="10000",skip=False)
     game.clock[0]+=5
     play.mark_delivery(game.cid,"pdf","group:111")
+    play.mark_delivery(game.cid,"pdf-v2","group:111")
     asyncio.run(mod._maintain_contest(bot,store.get_contest(game.cid),["111"]))
     with store.connection() as db:
         state=db.execute("SELECT cursor FROM contest_rollouts WHERE contest_id=?",(game.cid,)).fetchone()
@@ -818,4 +855,4 @@ def test_caller_cancellation_is_not_swallowed_when_row_was_already_invalidated(p
         await mod.shutdown()
     asyncio.run(run())
     assert verdicts(game.cid)[0]["verdict"]=="CANCELLED"
-    bot.call_api.assert_not_called()
+    assert not any(call.args[0].startswith("send_") for call in bot.call_api.call_args_list)

@@ -1,7 +1,12 @@
-"""Tests never use a developer's real GPT subscription by default."""
+"""Keep profile lookups isolated from real user data during offline tests."""
 import pytest
-
+from bot.services import user_names
+from bot.services import contest_store,contest_booklet,contest_render,contest_problems
 
 @pytest.fixture(autouse=True)
-def disable_real_gpt(monkeypatch):
-    monkeypatch.setenv("GPT_ENABLED", "false")
+def isolate_user_profiles(monkeypatch,tmp_path):
+    monkeypatch.setattr(user_names,"PROFILE_DB_PATH",tmp_path/"names.sqlite3")
+    monkeypatch.setattr(contest_store,"CONTEST_DB_PATH",tmp_path/"contests.sqlite3")
+    monkeypatch.setattr(contest_booklet,"BOOKLET_DIR",tmp_path/"booklets")
+    monkeypatch.setattr(contest_render,"BOARD_DIR",tmp_path/"boards")
+    monkeypatch.setattr(contest_problems,"ASSET_DIR",tmp_path/"assets")

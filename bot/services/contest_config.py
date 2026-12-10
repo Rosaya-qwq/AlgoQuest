@@ -128,13 +128,14 @@ def contest_help() -> str:
         "frozen:最后几分钟封榜，默认15（短赛取时长），0不封榜。\n"
         "五档依次为签到、简单、中等、困难、地狱；CF/AT 按 AQ 难度随机混选。\n"
         "时间按北京时间；同名不能重建，上场结束到下场开始至少间隔30分钟。\n"
-        "/contest list 看接下来的比赛；开赛后私聊 /cur A、/submit A 思路，提交即参赛。\n"
+        "/contest list 看接下来的比赛；/contest list all 超管看全部未删除比赛；开赛后私聊 /cur A、/submit A 思路，提交即参赛。\n"
         "/rank 比赛ID 或 /ranklist 比赛ID 看ACM榜；/rating 看自己的AQ分数。\n\n"
         "配置例子（把日期改成将来的时间）：\n" + example +
         "\n\n/contest 比赛ID - 查看并选中比赛\n"
         "/contest + CF1A / /contest - ARC_001B - 修改选中的比赛题目\n"
-        "/contest del 比赛ID - 删除比赛并发取消通知，已结算Rating保留\n"
+        "/contest del 比赛ID - 删除比赛和PDF，回收ID，已结算Rating保留\n"
         "/contest skip-group 比赛ID 群号 - 暂停该群本场通知/PDF\n"
         "/contest resume-group 比赛ID 群号 - 恢复发送，不重放已滚过的内容\n"
+        "/set rating all [统一值] - 统一重置已知用户Rating，默认初始分\n"
         "管理员题单按难度排序，开赛时另发随机后的正式顺序。开赛后不能修改。"
     )

@@ -17,6 +17,7 @@ from bot.services.problem_random import DIFFICULTIES
 from bot.services.submission import get_rank_entries as get_practice_rank_entries, RANK_DIFFICULTY_ORDER
 from bot.services.contest_play import account_ratings
 from bot.services.contest_store import initial_rating
+from bot.services.rating_colors import rating_rgb,COLORS
 
 
 RANKLIST_DIR = runtime_data_dir() / "submissions/ranklist"
@@ -129,76 +130,69 @@ async def render_ranklist_image(user_names: dict[str, str] | None = None, *, bot
 
 
 async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None = None, *, bot_id: str) -> Path:
-    all_entries = _with_display_ranks(get_rank_entries(bot_id))
-    entry = next((entry for entry in all_entries if entry["user_id"] == str(user_id)), None)
-    user_names = user_names or {}
-    entries = [entry] if entry is not None else []
-    avatars = await _download_avatars([user_id] if entry is not None else [])
-
-    height = 360
-    image = Image.new("RGB", (WIDTH, height), BG)
-    draw = ImageDraw.Draw(image)
-
-    font_title = _load_font(38, bold=True)
-    font_subtitle = _load_font(18)
-    font_rank = _load_font(30, bold=True)
-    font_name = _load_font(24, bold=True)
-    font_body = _load_font(18)
-    font_small = _load_font(15)
-    font_badge = _load_font(14, bold=True)
-
-    draw.rounded_rectangle((24, 24, WIDTH - 24, height - 24), radius=24, fill=CARD)
-    draw.rectangle((24, 24, WIDTH - 24, 30), fill=BLUE)
-    draw.rectangle((24, 30, WIDTH - 24, 36), fill=AMBER)
-    title_name = user_names.get(user_id, f"用户 {user_id}")
-    title = _fit_text(
-        draw,
-        _user_rank_title(title_name, user_id),
-        font_title,
-        WIDTH - MARGIN * 2,
-    )
-    _draw_text(draw, (MARGIN, 54), title, font_title, TEXT)
-    _draw_text(draw, (MARGIN, 101), _user_rank_subtitle(), font_subtitle, MUTED)
-
-    if entries:
-        rank = next(
-            (int(item.get("display_rank", 1)) for item in all_entries if item["user_id"] == user_id),
-            1,
-        )
-        _draw_rank_row(
-            image=image,
-            draw=draw,
-            y=HEADER_HEIGHT,
-            rank=rank,
-            entry=entry,
-            user_name=user_names.get(user_id, f"用户 {user_id}"),
-            avatar=avatars.get(user_id),
-            fonts=(font_rank, font_name, font_body, font_small, font_badge),
-        )
+    user_id=str(user_id)
+    all_entries=_with_display_ranks(get_rank_entries(bot_id))
+    entry=next((item for item in all_entries if item["user_id"]==user_id),None)
+    rank=entry.get("display_rank") if entry else None
+    entry=entry or {"user_id":user_id,"aq_rating":initial_rating(),"total_solved":0,"difficulty_solved_counts":{}}
+    user_names=user_names or {}
+    name=user_names.get(user_id,f"用户 {user_id}")
+    avatars=await _download_avatars([user_id],size=160)
+    height=590
+    image=Image.new("RGB",(WIDTH,height),BG)
+    draw=ImageDraw.Draw(image)
+    title_font=_load_font(30,bold=True)
+    name_font=_load_font(33,bold=True)
+    small=_load_font(16)
+    body=_load_font(20)
+    number=_load_font(50,bold=True)
+    color=rating_rgb(entry["aq_rating"])
+    draw.rounded_rectangle((24,24,WIDTH-24,height-24),radius=24,fill=CARD)
+    draw.rectangle((24,24,WIDTH-24,31),fill=color)
+    title=_fit_text(draw,_user_rank_title(name,user_id),title_font,WIDTH-2*MARGIN)
+    _draw_text(draw,(MARGIN,52),title,title_font,TEXT)
+    avatar_x,avatar_y=MARGIN+22,126
+    avatar=avatars.get(user_id)
+    if avatar is not None:
+        image.paste(avatar,(avatar_x,avatar_y),avatar)
     else:
-        _draw_text(
-            draw,
-            (MARGIN, 178),
-            _user_rank_empty_text(user_names.get(user_id, "用户"), user_id),
-            font_name,
-            MUTED,
-        )
+        draw.ellipse((avatar_x,avatar_y,avatar_x+160,avatar_y+160),fill=GREEN_BG,outline=BORDER,width=2)
+        _draw_text(draw,(avatar_x+55,avatar_y+48),"U",number,TEAL)
+    x=avatar_x+194
+    _draw_text(draw,(x,125),_fit_text(draw,name,name_font,750),name_font,color)
+    _draw_text(draw,(x,174),f"uid {user_id}",small,MUTED)
+    _draw_text(draw,(x,220),"AQ Rating",small,MUTED)
+    _draw_text(draw,(x,245),str(entry["aq_rating"]),number,color)
+    _draw_text(draw,(600,220),"Rank",small,MUTED)
+    _draw_text(draw,(600,255),f"#{rank}" if rank else "暂无排名",_load_font(30,bold=True),TEXT)
+    _draw_text(draw,(880,220),"练习已通过",small,MUTED)
+    _draw_text(draw,(880,245),str(entry["total_solved"]),number,TEXT)
+    _draw_text(draw,(MARGIN,353),"练习过题数",body,MUTED)
+    labels={"check-in":"签到","easy":"简单","medium":"中等","hard":"困难","impossible":"地狱"}
+    gap=12
+    cell_width=(WIDTH-2*MARGIN-4*gap)/5
+    counts=entry["difficulty_solved_counts"]
+    for i,key in enumerate(RANK_DIFFICULTY_ORDER):
+        left=MARGIN+i*(cell_width+gap)
+        tint=tuple(int(COLORS[key][j:j+2],16) for j in (1,3,5))
+        draw.rounded_rectangle((left,397,left+cell_width,523),radius=14,fill=_tint(tint),outline=BORDER)
+        _draw_text(draw,(int(left)+20,416),labels[key],body,tint)
+        _draw_text(draw,(int(left)+20,450),str(int(counts.get(key,0))),_load_font(36,bold=True),TEXT)
+    RANKLIST_DIR.mkdir(parents=True,exist_ok=True)
+    path=RANKLIST_DIR/f"ranklist_{bot_id}_{user_id}.png"
+    image.save(path)
+    return path
 
-    RANKLIST_DIR.mkdir(parents=True, exist_ok=True)
-    output_path = RANKLIST_DIR / f"ranklist_{bot_id}_{user_id}.png"
-    image.save(output_path)
-    return output_path
 
-
-async def _download_avatars(user_ids: list[str]) -> dict[str, Image.Image]:
+async def _download_avatars(user_ids: list[str], *, size: int = 72) -> dict[str, Image.Image]:
     avatars: dict[str, Image.Image] = {}
     async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
         for user_id in user_ids:
             try:
-                response = await client.get(f"https://q1.qlogo.cn/g?b=qq&nk={user_id}&s=100")
+                response = await client.get(f"https://q1.qlogo.cn/g?b=qq&nk={user_id}&s={640 if size>100 else 100}")
                 response.raise_for_status()
                 avatar = Image.open(io.BytesIO(response.content)).convert("RGBA")
-                avatars[user_id] = _circle_avatar(avatar.resize((72, 72), Image.LANCZOS))
+                avatars[user_id] = _circle_avatar(avatar.resize((size, size), Image.LANCZOS))
             except Exception:
                 logger.warning(f"Failed to download QQ avatar for {user_id}")
     return avatars
@@ -255,7 +249,7 @@ def _draw_rank_row(
 
     rating_x = x1 + 500
     _draw_text(draw, (rating_x, y + 20), "AQ Rating", font_small, MUTED)
-    draw.text((rating_x, y + 42), str(int(entry["aq_rating"])), font=font_rank, fill=TEAL)
+    draw.text((rating_x, y + 42), str(int(entry["aq_rating"])), font=font_rank, fill=rating_rgb(int(entry["aq_rating"])))
 
     badge_x = WIDTH - MARGIN - 430
     badge_y = y + 28
