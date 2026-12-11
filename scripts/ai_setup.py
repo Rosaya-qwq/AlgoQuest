@@ -82,7 +82,7 @@ async def trial():
                 print('暂不试用：'+quota.reason+'；请先登录或检查订阅剩余额度。')
                 return 2
             result=await rpc.complete(system='只进行一次连通性测试，只回复OK，不使用工具。',prompt='只回复OK。',
-                json_output=False,model=os.getenv('GPT_MODEL','gpt-6.2-sol'),effort='low')
+                json_output=False,model=os.getenv('GPT_MODEL','gpt-6.2-astra'),effort='low')
             print('GPT订阅试用返回：'+result[:200])
     return 0
 

@@ -310,10 +310,10 @@ async def route_completion(*, kind: str, system: str, prompt: str,
                                 mark_current('判题中')
                             result = await rpc.complete(
                                 system=system, prompt=prompt, json_output=json_output,
-                                model=os.getenv("GPT_MODEL", "gpt-6.2-sol").strip() or "gpt-6.2-sol",
+                                model=os.getenv("GPT_MODEL", "gpt-6.2-astra").strip() or "gpt-6.2-astra",
                                 effort=os.getenv("GPT_REASONING_EFFORT", "medium").strip() or "medium",
                             )
-                            _MODEL_USED.set(os.getenv("GPT_MODEL", "gpt-6.2-sol").strip() or "gpt-6.2-sol")
+                            _MODEL_USED.set(os.getenv("GPT_MODEL", "gpt-6.2-astra").strip() or "gpt-6.2-astra")
                             logger.info(f"AI route {kind}: GPT subscription")
                             return result
                         logger.info(f"AI route {kind}: DeepSeek ({quota.reason})")

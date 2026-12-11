@@ -52,7 +52,7 @@
 
 ### AI订阅路由与私有目录（2026-12-11恢复）
 
-- 用户已要求恢复GPT订阅接入：ai_router.py通过官方Codex app-server把翻译、练习/比赛判题、题解与无分题估值统一路由。GPT_ENABLED、模型/思考强度、额度阈值/超时和GPT_HTTP_PROXY可配置；额度默认保留10%，不足/未知/未登录/错误回退DeepSeek。两种模型使用同一份最新口胡prompt和profile阈值，不能还原成旧证明验收。
+- 用户已要求恢复GPT订阅接入：ai_router.py通过官方Codex app-server把翻译、练习/比赛判题、题解与无分题估值统一路由。默认模型gpt-6.2-astra，GPT_ENABLED、模型/思考强度、额度阈值/超时和GPT_HTTP_PROXY可配置；额度默认保留10%，不足/未知/未登录/错误回退DeepSeek。两种模型使用同一份最新口胡prompt和profile阈值，不能还原成旧证明验收。
 - Codex账号在.private/codex，启动强制ChatGPT认证与file存储，子进程剥离API Key，不使用API账单或额外credits绕过额度。每次独立临时无工具线程，禁止项目读取/命令/联网工具；未知工具事件拒绝并回退。原始错误/认证内容不可写日志。
 - scripts.ai_setup支持install-codex/login/logout/switch-account/status/quota/test，默认设备码，--browser回调登录。status只读本地状态，quota只查额度，test才发一次短请求。不能自动登出用户当前CLI账号，也不要把真实推理当作自动测试；tests/conftest默认GPT_ENABLED=false，GPT测试使用MockRPC。
 - .env、data、.private、.sync_vlab始终不进Git；代理节点和账号不上传服务器，普通同步始终排除.private。旧本地代理仅可在本地使用，未恢复代理节点管理/上传功能。服务器从官方源独立安装Codex，并由用户在服务器目录单独登录。保留.private/backups用户归档。

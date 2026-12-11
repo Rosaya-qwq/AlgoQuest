@@ -117,11 +117,13 @@ ALGOQUEST_IMAGE_CACHE_MAX_MB=256
 
 ## ChatGPT 订阅优先、DeepSeek 回退
 
+详细操作见 [GPT订阅登录、试用、登出和换号](docs/GPT_LOGIN.md)。
+
 翻译、练习与比赛判题、题解和无原站分数题目的估值共用 `ai_router`。`GPT_ENABLED=true` 时，通过官方 Codex app-server 使用 ChatGPT 订阅；5小时/周额度窗口中剩余较少的一个至少达到 `GPT_MIN_REMAINING_PERCENT`（默认10%）才发起请求。未登录、额度不足/未知、网络超时或返回格式错误时回退 DeepSeek。只看订阅窗口，不以额外付费 credits 绕过保留额度。判题仍使用最新的口胡标准与练习0.4/比赛0.3门槛。
 
 ```env
 GPT_ENABLED=true
-GPT_MODEL=gpt-6.2-sol
+GPT_MODEL=gpt-6.2-astra
 GPT_REASONING_EFFORT=medium
 GPT_MIN_REMAINING_PERCENT=10
 GPT_QUOTA_LIMIT_ID=codex
