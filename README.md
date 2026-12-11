@@ -65,11 +65,11 @@ Bot 自己的 QQ 账号也可以直接修改配置，无需把 Bot QQ 加进 `SU
 
 ```env
 ALGOQUEST_PING_IMAGE_ENABLED=true
-ALGOQUEST_PING_IMAGE_PATH=source/ping.png
+ALGOQUEST_PING_IMAGE_PATH=source/ping
 ALGOQUEST_PING_IMAGE_SUMMARY=pong
 ```
 
-图片资源放在项目根目录的 `source/`，与服务器运行数据目录分开。相对路径以项目根目录为准，也可填写绝对路径或 HTTP(S) 图片 URL。部署时将 `source/ping.png` 连同代码同步，并在服务器 `.env` 中设置上述配置；`.env.example` 默认关闭图片模式。
+图片资源放在项目根目录的 `source/ping/`，与服务器运行数据目录分开。目录中统一命名为 `ping-001.png`、`ping-002.png`；每次 `/ping` 随机选择一张，可能连续抽到同一张。以后添加 `ping-003.png`、`ping-004.gif` 等即可扩展，无需修改代码或重启。支持 PNG、JPG/JPEG、GIF、WebP、BMP，自动忽略其他文件。`ALGOQUEST_PING_IMAGE_PATH` 也兼容原来的单个文件路径或 HTTP(S) URL。相对路径以项目根目录为准，也可填写绝对路径或 HTTP(S) 图片 URL。部署时将 `source/ping/` 连同代码同步，并在服务器 `.env` 中设置上述配置；`.env.example` 默认关闭图片模式。
 
 发送使用 `image` 消息的 `sub_type=1` 表情包模式，`summary` 使用配置中的文字。修改配置后重启机器人。关闭开关、文件不存在或图片发送失败时自动回退 `pong`。最终显示尺寸由 QQ 客户端控制。
 

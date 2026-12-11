@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import random
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,6 +12,7 @@ from nonebot.adapters.onebot.v11 import MessageSegment
 from bot.services.paths import PROJECT_ROOT
 
 load_dotenv(PROJECT_ROOT / ".env")
+IMAGE_EXTENSIONS={'.png','.jpg','.jpeg','.gif','.webp','.bmp'}
 
 
 def ping_image() -> MessageSegment | None:
@@ -23,6 +25,11 @@ def ping_image() -> MessageSegment | None:
         path = Path(source).expanduser()
         if not path.is_absolute():
             path = PROJECT_ROOT / path
+        if path.is_dir():
+            candidates=sorted(item for item in path.iterdir() if item.is_file() and item.suffix.lower() in IMAGE_EXTENSIONS)
+            if not candidates:
+                raise FileNotFoundError("Ping image directory has no supported images")
+            path=random.choice(candidates)
         if not path.is_file():
             raise FileNotFoundError("Ping image does not exist")
         source = path.resolve().as_uri()

@@ -85,7 +85,7 @@
 - `bot/services/emoji_rename.py`：沿用原地址/标识，设置 `summary` 和 `sub_type=1`；只构造重发消息，不持久化表情。客户端预览需联机核验。
 - `bot/services/stars.py`：校验 CF/AT 题号、解析题号/链接，使用 SQLite 按用户持久化收藏及机器人题解消息关联；多用户独立、重复添加幂等。
 - `bot/plugins/problem_random.py::send_solution_image()` 发送成功后记录题号和消息 ID，供纯图片题解的 `/star` 引用识别使用。
-- `bot/services/ping.py`：读取同组 `ALGOQUEST_PING_IMAGE_ENABLED/PATH/SUMMARY`，个人图片在 `source/ping.png`，不放进服务器运行数据目录。示例默认关闭，个人 `.env` 可开启。
+- `bot/services/ping.py`：读取同组 `ALGOQUEST_PING_IMAGE_ENABLED/PATH/SUMMARY`，个人图片在 `source/ping/`，不放进服务器运行数据目录。示例默认关闭，个人 `.env` 可开启。
 - 改动以上功能后运行 `tests/test_stars.py`、`tests/test_emoji_rename.py`、`tests/test_ping.py`、`tests/test_personal_commands.py`。
 
 ### 会话配置与提醒
@@ -127,3 +127,5 @@
 - image_cache每60s清理生成PNG（默认TTL300s）及参考图（1d），总上限256MiB且保留最近30s上传图；只删限定目录中的图片，不跟随符号链接，不碰source/、PDF、JSON正文或数据库。主程序API发送前touch图保护上传；get_current保留语义元数据，send_problem_image通过ensure_problem_image离线恢复过期PNG，不能因清图重新抓题/调用AI。维护不把缺少可重建PNG当成缺题。
 
 - 2026-12-11修复：图片过期不可被_is_complete_rendered_problem判成缺题。完整性仅看正文；image_cache固定保护各题源cur_state/next_state图片，TTL与容量均不能淘汰。参考test_image_expiration_never_replaces_active_or_buffered_problem，CF/AT重复清图+两类补题及意外PNG丢失均不得改题号或调用_build_random_problem。
+
+- /ping图片目录source/ping/，ping-001.png和ping-002.png每次random.choice；追加同格式编号文件即自动扩展。ALGOQUEST_PING_IMAGE_PATH支持目录/旧单文件/HTTP URL，空目录回退pong；原source/ping.png已改名，不可清理source资源。
