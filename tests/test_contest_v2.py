@@ -168,6 +168,9 @@ def test_manual_reset_during_contest_keeps_snapshot_and_reports_actual_balance(g
     board.mark_published(record['id'])
     result=play.settle_contest(record['id'])['10001']
     assert result['old_rating']==1500
-    assert result['before_rating']==result['new_rating']==1700
-    assert result['delta']==0
-    assert play.account_rating('10000','10001')==1700
+    assert result['before_rating']==1700
+    assert result['performance_delta']==result['delta']==43
+    assert result['rank_bonus']==0
+    assert result['new_rating']==1743  # Add the snapshot-based delta to the actual balance.
+    assert play.account_rating('10000','10001')==1743
+    assert play.account_rating('10000','10001')==1743

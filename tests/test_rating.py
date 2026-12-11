@@ -7,9 +7,9 @@ import pytest
 
 from bot.services import rating
 from bot.services.rating import (
-    Contestant, ContestProblem, EloConfig, PerformanceConfig, ProblemResult,
+    Contestant, ContestProblem, RatingConfig, PerformanceConfig, ProblemResult,
     RatedPerformance, calculate_rating_changes, estimate_performance,
-    rate_contest, standing_from_results,
+    rate_contest, standing_from_results, performance_rating_update,
 )
 
 PROBLEMS = [
@@ -71,7 +71,8 @@ def test_performance_input_order_and_current_rating_do_not_matter():
     first = rate_contest(PROBLEMS, [Contestant("a", 800, results)])["a"]
     second = rate_contest(PROBLEMS, [Contestant("a", 2800, results)])["a"]
     assert first.performance == second.performance == perf(results)
-    assert first.delta == second.delta == 0
+    assert first.performance_delta > second.performance_delta
+    assert first.rank_bonus == second.rank_bonus == 0
 
 
 @pytest.mark.parametrize("penalty", [None, -1, float("nan"), float("inf"), True])
@@ -100,159 +101,187 @@ def test_missing_assigned_task_is_unsolved_unassigned_task_invalid():
         perf({"other": ProblemResult(True)})
 
 
-def test_cf_duel_seed_geometric_mean_and_integer_corrections():
-    changes = calculate_rating_changes([player("a", solved=2), player("b")])
-    assert changes["a"].expected_rank == changes["b"].expected_rank == 1.5
-    assert changes["a"].actual_rank == 1 and changes["b"].actual_rank == 2
-    assert changes["a"].delta == 96 and changes["b"].delta == -98
-    assert sum(c.delta for c in changes.values()) == -2
 
-
-def test_more_solves_win_even_when_perf_lower_and_penalty_enormous():
-    changes = calculate_rating_changes([
-        player("a", performance=1000, solved=5, penalty=10**12),
-        player("b", performance=2500, solved=4, penalty=0),
+def test_screenshot_three_player_correction_from_original_500():
+    changes=calculate_rating_changes([
+        player('2734873802',500,3122,3,100),
+        player('3479683898',500,2441,2,200),
+        player('1519912232',500,1930,1,300),
     ])
-    assert changes["a"].delta > 0 > changes["b"].delta
+    assert [(c.performance_delta,c.rank_bonus,c.delta,c.new_rating) for c in changes.values()]==[
+        (1032,100,1132,1632),(706,0,706,1206),(479,-100,379,879)]
 
 
-def test_equal_solve_count_uses_ac_penalty_not_perf_to_decide_winner():
-    changes = calculate_rating_changes([
-        player("a", performance=1000, penalty=100),
-        player("b", performance=2500, penalty=101),
-    ])
-    assert changes["a"].delta > 0 > changes["b"].delta
+def test_performance_weight_is_smooth_symmetric_and_in_20_to_60_percent():
+    weights=[]
+    for gap in [0,1,100,399,400,401,1000,2800,10000,10**9]:
+        delta,raw,weight=performance_rating_update(500,500+gap)
+        loss,negative,other_weight=performance_rating_update(500,500-gap)
+        assert 0.2<=weight<=0.6
+        assert delta==-loss and raw==-negative and weight==other_weight
+        assert abs(delta-raw)<=0.5
+        weights.append(weight)
+    assert weights==sorted(weights)
+    assert performance_rating_update(500,900)==(100,100.0,0.25)
+    assert weights[5]-weights[3]<0.001
 
 
-def test_tied_standings_share_actual_rank_but_cf_can_change_both_ratings():
-    changes=calculate_rating_changes([player("a",current=3000),player("b",current=1000)])
-    assert changes["a"].actual_rank==changes["b"].actual_rank==2
-    assert changes["a"].delta < changes["b"].delta
+def test_performance_component_ignores_ranks_penalties_opponents_and_field_size():
+    target=player('target',500,2441,1,10000)
+    baseline=calculate_rating_changes([target])['target']
+    for n in (2,20,200):
+        field=[replace(target,solved=5,penalty_seconds=0)]+[
+            player(str(i),current=100*i,performance=4000-i,solved=i%6) for i in range(n-1)]
+        result=calculate_rating_changes(field)['target']
+        assert (result.performance_delta,result.weight)==(baseline.performance_delta,baseline.weight)
+
+
+def test_more_solves_and_lower_penalty_change_bonus_only():
+    baseline=calculate_rating_changes([player('a',performance=2500,solved=1),player('b',performance=1000,solved=2)])
+    altered=calculate_rating_changes([player('a',performance=2500,solved=3),player('b',performance=1000,solved=2)])
+    assert baseline['a'].performance_delta==altered['a'].performance_delta
+    assert baseline['a'].rank_bonus==-60 and altered['a'].rank_bonus==60
+    assert baseline['a'].delta>baseline['b'].delta  # Perf remains the main component here.
+    tie=calculate_rating_changes([player('a',penalty=100),player('b',penalty=101)])
+    assert tie['a'].rank_bonus==60 and tie['b'].rank_bonus==-60
+    assert tie['a'].performance_delta==tie['b'].performance_delta==0
+
+
+def test_tied_entrants_share_average_rank_bonus_and_acm_display_rank():
+    changes=calculate_rating_changes([player('a',solved=3),player('b',solved=3),player('c',solved=2)])
+    assert [c.actual_rank for c in changes.values()]==[1,1,3]
+    assert [c.rank_bonus for c in changes.values()]==[50,50,-100]
+    tied=calculate_rating_changes([player('a',current=3000),player('b',current=1000)])
+    assert all(c.rank_bonus==0 and c.actual_rank==1 for c in tied.values())
+
+
+def test_singleton_updates_from_perf_and_empty_field_has_no_change():
+    assert calculate_rating_changes([])=={}
+    change=calculate_rating_changes([player(current=500,performance=3122)])['a']
+    assert change.new_rating==1532 and change.rank_bonus==0
+    assert calculate_rating_changes([player(current=1500,performance=1500)])['a'].delta==0
+
+
+def test_same_solves_and_penalty_use_last_ac_time_only_for_bonus():
+    field=[replace(player('early'),last_accepted_seconds=10),replace(player('late'),last_accepted_seconds=11)]
+    changes=calculate_rating_changes(field)
+    assert changes['early'].actual_rank==1 and changes['late'].actual_rank==2
+    assert changes['early'].performance_delta==changes['late'].performance_delta==0
+    assert changes['early'].rank_bonus==60 and changes['late'].rank_bonus==-60
 
 
 def test_all_unsolved_ignore_penalties_and_last_ac_time():
-    first=[player("a",current=3000,solved=0,penalty=120000),player("b",current=1000,solved=0,penalty=0)]
-    changed=[replace(p,penalty_seconds=float('nan'),last_accepted_seconds=float('nan')) for p in first]
-    assert calculate_rating_changes(first)==calculate_rating_changes(changed)
-    assert all(c.penalty_seconds==0 for c in calculate_rating_changes(first).values())
+    field=[player('a',solved=0,penalty=120000),player('b',solved=0)]
+    changed=[replace(p,penalty_seconds=float('nan'),last_accepted_seconds=float('nan')) for p in field]
+    assert calculate_rating_changes(field)==calculate_rating_changes(changed)
+    assert all(c.rank_bonus==0 and c.penalty_seconds==0 for c in calculate_rating_changes(field).values())
 
 
-def test_absolute_perf_does_not_override_cf_actual_ranks():
-    baseline=calculate_rating_changes([player("a",solved=2),player("b")])
-    for value in [-2000,1000,1499,1500,2000,5000]:
-        updated=calculate_rating_changes([player("a",performance=value,solved=2),player("b")])
-        assert updated["a"].delta==baseline["a"].delta
-        assert updated["a"].performance==value
-
-
-def test_same_solves_and_penalty_use_last_ac_time():
-    participants=[replace(player('early'),last_accepted_seconds=10),replace(player('late'),last_accepted_seconds=11)]
-    changes=calculate_rating_changes(participants)
-    assert changes['early'].actual_rank==1 and changes['late'].actual_rank==2
-    assert changes['early'].delta>changes['late'].delta
-
-
-def test_lower_rated_winner_gets_larger_transfer():
-    gains = [calculate_rating_changes([player("a", current=r, solved=2), player("b")])["a"].raw_delta
-             for r in (1000, 1500, 2000)]
-    assert gains[0] > gains[1] > gains[2] > 0
-
-
-def test_input_order_cannot_affect_pair_updates_or_integer_rounding():
-    field = [player("a", current=1200, performance=1900, solved=3),
-             player("b", current=1800, performance=1600, solved=2),
-             player("c", current=1700, performance=1400, solved=2, penalty=2000),
-             player("d", current=1500, performance=1200, solved=1)]
-    baseline = calculate_rating_changes(field)
+def test_input_order_does_not_change_results_or_tie_rounding():
+    field=[player('a',1200,1900,3),player('b',1800,1600,2),player('c',1700,1400,2),player('d',1500,1200,1)]
+    baseline=calculate_rating_changes(field)
     for ordering in permutations(field):
-        assert calculate_rating_changes(ordering) == baseline
+        assert calculate_rating_changes(ordering)==baseline
 
 
-def test_empty_singleton_extreme_rating_differences_and_no_rating_floor():
-    assert calculate_rating_changes([]) == {}
-    assert calculate_rating_changes([player(current=-20)])["a"].new_rating == -20
-    changes = calculate_rating_changes([
-        player("a", current=-100000, performance=100000, solved=2),
-        player("b", current=100000, performance=-100000),
-    ])
-    assert changes["a"].delta > 0 > changes["b"].delta
-    changes = calculate_rating_changes([player("a", current=0, solved=2), player("b", current=0)])
-    assert changes["b"].new_rating < 0
-    assert sum(c.new_rating for c in changes.values()) <= 0
+def test_gains_increase_smoothly_with_the_performance_gap():
+    values=[performance_rating_update(500,p)[1] for p in range(-2000,5001)]
+    assert values==sorted(values)
+    assert max(b-a for a,b in zip(values,values[1:]))<0.6
 
 
-@pytest.mark.parametrize("n", [2,20,200])
-def test_cf_population_scaling_is_finite_integer_and_not_pairwise_stacking(n):
-    field=[player('leader',solved=5)]+[player(f'other-{i}',solved=4) for i in range(n-1)]
+def test_half_point_rounding_is_symmetric():
+    config=RatingConfig(minimum_weight=0.5,maximum_weight=0.5)
+    assert performance_rating_update(500,501,config=config)[0]==1
+    assert performance_rating_update(500,499,config=config)[0]==-1
+
+
+def test_repeated_identical_singleton_perf_converges_without_overshooting():
+    for initial,performance in [(500,3122),(3000,1000),(-1000,1500)]:
+        value=initial
+        for _ in range(100):
+            update=calculate_rating_changes([player(current=value,performance=performance)])['a']
+            assert min(value,performance)<=update.new_rating<=max(value,performance)
+            value=update.new_rating
+        assert abs(value-performance)<=2
+
+
+@pytest.mark.parametrize('n',[2,20,200,2000])
+def test_rank_bonus_never_exceeds_300_or_stacks_by_opponent(n):
+    field=[player(str(i),performance=1500,solved=n-i) for i in range(n)]
     changes=calculate_rating_changes(field)
-    assert 0<changes['leader'].delta<1200
-    assert all(type(c.delta) is type(c.new_rating) is type(c.performance) is int for c in changes.values())
-    assert -11*n <= sum(c.delta for c in changes.values()) <= 0
+    assert 0<changes['0'].rank_bonus<=300
+    assert -300<=changes[str(n-1)].rank_bonus<0
+    assert sum(c.rank_bonus for c in changes.values())==0
+    assert all(c.performance_delta==0 for c in changes.values())
 
 
-def test_random_fields_have_integer_cf_updates_and_no_positive_total_inflation():
-    rng=random.Random(20261207)
-    for n in range(2,30):
+def test_random_fields_have_consistent_integer_components_without_zero_sum_requirement():
+    rng=random.Random(20261211)
+    for n in range(1,30):
         field=[player(str(i),rng.randrange(-500,3500),rng.randrange(-1000,4000),rng.randrange(9),rng.randrange(20000)) for i in range(n)]
-        changes=calculate_rating_changes(field)
-        assert sum(c.delta for c in changes.values())<=0
-        for c in changes.values():
+        for c in calculate_rating_changes(field).values():
             assert type(c.new_rating) is type(c.delta) is type(c.performance) is int
-            assert abs(c.delta-c.raw_delta)<1.001
+            assert c.delta==c.performance_delta+c.rank_bonus
+            assert c.new_rating==c.old_rating+c.delta
+            assert abs(c.delta-c.raw_delta)<=1.000001
+            assert -300<=c.rank_bonus<=300
+            assert min(c.old_rating,c.performance)<=c.old_rating+c.performance_delta<=max(c.old_rating,c.performance)
+    positive=calculate_rating_changes([player('a',500,2500,2),player('b',500,2000,1)])
+    assert sum(c.delta for c in positive.values())>0
 
 
-@pytest.mark.parametrize("field", [
-    [player("x"), player("x")], [player("")],
-    [player(current=True)], [player(current=1500.5)], [player(performance=1500.5)],
-    [player(solved=-1)], [player(solved=True)], [player(penalty=-1)], [player(penalty=float("nan"))],
+@pytest.mark.parametrize('field',[
+    [player('x'),player('x')],[player('')],[player(current=True)],
+    [player(current=1500.5)],[player(performance=1500.5)],
+    [player(solved=-1)],[player(solved=True)],[player(penalty=-1)],[player(penalty=float('nan'))],
 ])
 def test_invalid_rated_participants_rejected(field):
     with pytest.raises(ValueError):
         calculate_rating_changes(field)
 
 
-@pytest.mark.parametrize("kwargs", [{"scale": 0}, {"smoothing": 0}, {"scale": float("inf")}])
+@pytest.mark.parametrize('kwargs',[{'scale':0},{'smoothing':0},{'scale':float('inf')}])
 def test_invalid_performance_config_rejected(kwargs):
     with pytest.raises(ValueError):
         PerformanceConfig(**kwargs)
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"scale": 0}, {"damping": 0}, {"damping": float("nan")},
-    {"damping": -1}, {"damping": 1.1},
+@pytest.mark.parametrize('kwargs',[
+    {'minimum_weight':0.19},{'maximum_weight':0.61},{'minimum_weight':0.5,'maximum_weight':0.4},
+    {'gap_scale':0},{'gap_scale':float('nan')},{'rank_bonus_limit':301},
+    {'rank_bonus_limit':-1},{'rank_bonus_limit':1.5},{'rank_bonus_prior':0},
 ])
-def test_invalid_elo_config_rejected(kwargs):
+def test_invalid_rating_config_rejected(kwargs):
     with pytest.raises(ValueError):
-        EloConfig(**kwargs)
+        RatingConfig(**kwargs)
 
 
-def test_wrapper_uses_independent_perf_and_rank_without_mutation():
-    problems = [ContestProblem(str(i), 800 + 400 * i) for i in range(9)]
-    hard_four = {p.problem_id: ProblemResult(True, 0) for p in problems[-4:]}
-    easy_five = {p.problem_id: ProblemResult(True, 10**12) for p in problems[:5]}
-    contestants = [Contestant("four", 1500, hard_four), Contestant("five", 1500, easy_five)]
-    changes = rate_contest(problems, contestants)
-    assert changes["four"].performance > changes["five"].performance
-    assert changes["four"].solved < changes["five"].solved
-    assert changes["four"].delta < 0 < changes["five"].delta
-    expected = []
+def test_wrapper_keeps_acm_rank_separate_from_performance_without_mutation():
+    problems=[ContestProblem(str(i),800+400*i) for i in range(9)]
+    hard_four={p.problem_id:ProblemResult(True,0) for p in problems[-4:]}
+    easy_five={p.problem_id:ProblemResult(True,10**12) for p in problems[:5]}
+    contestants=[Contestant('four',1500,hard_four),Contestant('five',1500,easy_five)]
+    changes=rate_contest(problems,contestants)
+    assert changes['four'].performance>changes['five'].performance
+    assert changes['four'].performance_delta>changes['five'].performance_delta
+    assert changes['four'].actual_rank==2 and changes['five'].actual_rank==1
+    assert changes['four'].rank_bonus==-60 and changes['five'].rank_bonus==60
+    expected=[]
     for c in contestants:
-        standing = standing_from_results(problems, c.results)
-        expected.append(RatedPerformance(c.user_id, c.rating, perf(c.results, problems=problems),
-                                         standing.solved, standing.penalty_seconds))
-    assert changes == calculate_rating_changes(expected)
-    assert all(result.penalty_seconds == 0 for result in hard_four.values())
+        standing=standing_from_results(problems,c.results)
+        expected.append(RatedPerformance(c.user_id,c.rating,perf(c.results,problems=problems),standing.solved,standing.penalty_seconds))
+    assert changes==calculate_rating_changes(expected)
+    assert all(result.penalty_seconds==0 for result in hard_four.values())
 
 
-def test_twenty_player_cf_simulation_has_no_positive_total_inflation():
+def test_twenty_player_simulation_has_independent_performance_and_bounded_bonus():
     from scripts.simulate_rating import simulate
-
-    contestants, changes, report = simulate(players=20, rounds=5, seed=20261207)
-    assert len(contestants) == len(changes) == 20
-    assert report["single_contest"]["sum_delta"] <= 0
-    assert report["single_contest"]["failed_penalty_invariance"]
-    assert report["repeated_contests"]["total_rating_after"] <= report["repeated_contests"]["total_rating_before"] == 30000
-    raw = [item["leader_raw_delta"] for item in report["population_scaling"]]
-    assert all(0 < value < 1200 for value in raw)
-    assert report["rank_over_perf"]["four_hard"]["performance"] > report["rank_over_perf"]["five_easy"]["performance"]
-    assert report["rank_over_perf"]["four_hard"]["delta"] < 0 < report["rank_over_perf"]["five_easy"]["delta"]
+    contestants,changes,report=simulate(players=20,rounds=5,seed=20261207)
+    assert len(contestants)==len(changes)==20
+    assert report['single_contest']['failed_penalty_invariance']
+    assert report['repeated_contests']['total_rating_before']==10000
+    assert {row['leader_performance_delta'] for row in report['population_scaling']}=={100}
+    assert all(0<row['leader_rank_bonus']<=300 for row in report['population_scaling'])
+    assert report['rank_and_perf']['four_hard']['performance']>report['rank_and_perf']['five_easy']['performance']
+    assert report['rank_and_perf']['four_hard']['rank_bonus']<0<report['rank_and_perf']['five_easy']['rank_bonus']

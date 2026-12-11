@@ -112,3 +112,23 @@ def test_reference_without_generated_brief_is_rendered_with_original_image_posit
     monkeypatch.setattr(solutions, "render_html_to_png", render)
     asyncio.run(solutions.render_solution_image(problem))
     assert rendered[0].index("先说明") < rendered[0].index("AAAA") < rendered[0].index("再证明")
+
+
+def test_missing_tutorial_generates_solution_from_the_statement(monkeypatch,tmp_path):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(solutions,'SOLUTION_DIR',tmp_path)
+    problem=SimpleNamespace(source='cf',key='1A',contest_id=1,index='A',original_name='Theatre Square',
+        difficulty='easy',tags=[],ai_brief='',statement_text='用边长a的方砖覆盖n乘m的广场。')
+    monkeypatch.setattr(solutions,'problem_reference',AsyncMock(return_value=TutorialReference(content='',url='')))
+    generate=AsyncMock(return_value='## 怎么做\n\n两边分别向上取整，再相乘。\n\n复杂度 $O(1)$。')
+    monkeypatch.setattr(solutions,'generate_solution_brief',generate)
+    documents=[]
+    async def render(document,path):
+        documents.append(document)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(b'PNG')
+    monkeypatch.setattr(solutions,'render_html_to_png',render)
+    path=asyncio.run(solutions.render_solution_image(problem))
+    assert path.is_file() and '向上取整' in documents[0]
+    assert generate.await_args.args[1]==problem.statement_text
+    assert generate.await_args.kwargs['difficulty_key']=='easy'

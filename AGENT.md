@@ -48,7 +48,7 @@
 
 ### Contest / Duel Rating 核心
 
-- 最新用户规则（2026-12-10）：个人Rating改为CF式评级，不再强制零和。rating.py保留绝对Perf（只看题目难度/二元AC）与校验/包装；cf_rating.py按赛前Rating算seed，以实际名次与seed几何均值反求目标分，折半并进行CF式抗通胀修正。参考https://codeforces.com/blog/entry/20762；Rating、Perf、最终delta均整数，中间使用浮点，不再使用旧两两K/(N-1)转移与Perf倍率。
+- 最新用户规则（2026-12-11）：Rating以绝对Perf为主，再加−300到+300的ACM名次附加分。rating.py保留原Perf估计（题目难度/二元AC），performance_rating_update用w=.2+.4*g/(g+2800)、g=|Perf−赛前Rating|平滑调整，差400时25%、渐近20%/60%；名次加成300*(N+1−2r)/(N+3)，r为并列占用位置平均值，3人场首尾±100，单人/全并列0。两个分量分别按半数远离零四舍五入，最终整数相加；不做CF seed/抗通胀或零和修正。已有历史结算和真实账户不得自动重算。
 - 排名比较通过数降序、总罚时升序、最后一次首次AC的收件时刻升序，三项同则并列；未AC题的时间/失败次数不影响Perf。封榜的隐藏成绩和最后AC时刻不能进入公开榜。
 - 普通rank由ranklist.py聚合练习过题计数与当前Bot的contest_accounts：AQ Rating降序，接着IMP/H/M/E/CI向量降序；默认初始500。练习users.json不存Rating，看榜不创建账户；排除Bot自身，不串其他Bot账户。
 - /set rating UID integer改分；/set rating all [integer]统一重置所有已知练习/评级用户，省略值使用当前默认分，同时持久更新contest_rating_defaults与未开始场次默认分，原子操作并留审计记录，不更改已开始比赛的快照。已结算比赛删除不回滚分数。
@@ -71,7 +71,7 @@
 - `contest_store.py`：SQLite、唯一比赛名、自动 ID、管理员选中/增删/重试；管理员列表为文字并按 AQ 难度排序。开始时仅洗牌一次、快照赛前 Rating；墙钟到开赛时间即锁配置，不等轮询。
 - `contest_problems.py`：CF/AT 随机混选，仅 AQ 参与分组。有分题统一固定映射，无分题才进行内容估值。准备完整题面后才置 scheduled，比赛素材隔离于练习清理目录，比赛题目难度固定。
 - `bot/plugins/contest.py`、`contest_play.py` 包含报名/私聊提交/结算完整流程。用户已要求继续实现完整Contest流程，包含默认15min封榜、群公告/PDF、无ID提交、ACM滚榜和改分。不得启动真实 Bot 或给 QQ 联系人发测试消息。
-- 后续要求：选手只能私聊报名和交题；宽松判题，只返回最终 AC/未通过/暂未判定，不给提示；比赛不支持新引用提交，每次只判本次正文；收件时刻计罚时，未通过不计罚时；不确定结果阻断结算并可重判；结算严格幂等，采用CF式评级，原文在最终结算持久化后清理。
+- 后续要求：选手只能私聊报名和交题；宽松判题，只返回最终 AC/未通过/暂未判定，不给提示；比赛不支持新引用提交，每次只判本次正文；收件时刻计罚时，未通过不计罚时；不确定结果阻断结算并可重判；结算严格幂等，采用Perf调整加有界名次加成，原文在最终结算持久化后清理。
 - 数据在 data/contests/contests.sqlite3 与 data/aq_rating/ratings.sqlite3，不可混入会清理 Rating 的练习 users.json。改动跑 tests/test_contest.py、tests/test_rating.py 和全套 pytest；模拟仅用临时库/模拟输出，不修改真实选手数据。
 
 ### Contest 完整流程（2026-12-10更新）
@@ -81,6 +81,7 @@
 - prepare_problem只准备语义正文/样例/原题插图，不先渲染PNG。比赛资产隔离在contests/assets；私聊cur按正式字母渲染匿名statement-v2.png，去掉题源、难度、模型页脚。contest_booklet.py把所有正文直接排为一份A4 HTML并输出booklet-v2.pdf，公式用缓存MathJax SVG，文字可选取；仅题目原有插图为位图，不拼接整张题面截图。旧缓存正文可升级，旧v1 PDF不作为新版本命中。
 - 群文件contest/比赛名称.pdf上传记录file_id/busid/folder；删除比赛后台删除对应群PDF及本地booklets目录。新文件按精确ID删除，旧无ID文件需上传时间及实际PDF内容hash匹配，避免误删重名新文件；清本地PDF前持久化hash供重试。删除失败有持久化退避和创建者告警，不因单群失败卡住其他比赛。
 - contest_board.py保持ACM冻结/持久化滚榜：+0表示无失败的AC，未AC罚时0；隐藏提交只显示?N。滚榜仍是文字、每条至少5s，从榜尾逐步揭晓；最终榜和Rating结算改图片，由contest_render.py经共享HTML渲染器生成彩色表格，昵称从user_names获取。去掉ACM规则行和符号说明段。
+- avatars.py统一QQ头像下载，仅内存、最多并发6、批次8s、每图1MiB/2048边长；失败/非法UID用占位图。比赛榜/结算图嵌入52px PNG data URI，总榜和个人卡复用同一下载服务；pytest默认Mock头像，不允许真实QQ网络。结算拆分表现调整/名次加成/合计；旧记录无分量时显示破折号，不重新计算旧分。现有图片过期/公告正文清理保持不变。
 - 发布顺序仍是最终榜图片→原题ID文字→Rating结算图片→个人结算图片；只有published允许幂等结算，不提前加分。图公告的HTML/路径/summary与每群送达标志持久化，重试不改冻结正文。所有SQL只保存必要成绩和确认，结算/DQ/删除清原始提交正文。
 - 同人同题AC后原子取消更晚PENDING/UNCERTAIN并终止对应子任务，不发额外判定、不计WA；更早未决仍可能影响首次AC与罚时。DQ取消该人本场任务；删赛取消准备/判题/维护/PDF。真正调用方/关机取消传播CancelledError并保持UNCERTAIN，不能把CANCELLED复活。
 - contest_delivery.py对文字/PDF/删除PDF分别持久化失败计数、重试时间、暂停与告警确认；默认失败3次暂停对应群本场通道，30s退避、API超时10s。skip-group/resume-group不取消参赛资格；恢复从当前进度继续。失败准备不发倒计时，重试成功恢复；滚榜完成不再补发开始封榜。

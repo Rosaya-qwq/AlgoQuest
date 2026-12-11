@@ -1,4 +1,4 @@
-"""Pure absolute Performance and Codeforces-style Rating for Contest/Duel.
+"""Absolute Performance updates with a bounded ACM rank bonus for Contest/Duel.
 
 No bot framework, files, environment, network or practice statistics are involved.
 Ratings, Performance and committed deltas are integers. Intermediate calculations
@@ -45,15 +45,25 @@ class PerformanceConfig:
 
 
 @dataclass(frozen=True)
-class EloConfig:
-    scale: float = 400.0
-    damping: float = 0.5
+class RatingConfig:
+    minimum_weight: float = 0.2
+    maximum_weight: float = 0.6
+    gap_scale: float = 2800.0
+    rank_bonus_limit: int = 300
+    rank_bonus_prior: float = 4.0
 
     def __post_init__(self) -> None:
-        if _finite(self.scale, "scale") <= 0:
-            raise ValueError("scale must be positive")
-        if not 0 < _finite(self.damping, "damping") <= 1:
-            raise ValueError("damping must be in (0,1]")
+        low = _finite(self.minimum_weight, "minimum_weight")
+        high = _finite(self.maximum_weight, "maximum_weight")
+        if not 0.2 <= low <= high <= 0.6:
+            raise ValueError("weights must satisfy 0.2 <= minimum <= maximum <= 0.6")
+        if _finite(self.gap_scale, "gap_scale") <= 0:
+            raise ValueError("gap_scale must be positive")
+        _integer(self.rank_bonus_limit, "rank_bonus_limit")
+        if not 0 <= self.rank_bonus_limit <= 300:
+            raise ValueError("rank_bonus_limit must be between 0 and 300")
+        if _finite(self.rank_bonus_prior, "rank_bonus_prior") <= 0:
+            raise ValueError("rank_bonus_prior must be positive")
 
 
 @dataclass(frozen=True)
@@ -106,8 +116,12 @@ class RatingChange:
     delta: int
     new_rating: int
     last_accepted_seconds: float = 0
-    expected_rank: float = 1
     actual_rank: int = 1
+    weight: float = 0.2
+    performance_delta: int = 0
+    rank_bonus: int = 0
+    raw_performance_delta: float = 0
+    raw_rank_bonus: float = 0
 
 
 def _expected_score(first: float, second: float, scale: float) -> float:
@@ -224,16 +238,92 @@ def standing_from_results(
     return _standing(_accepted(_problems(problems), results))
 
 
-def calculate_rating_changes(participants: Sequence[RatedPerformance], *, config: EloConfig = EloConfig()) -> dict[str, RatingChange]:
-    """Codeforces-style updates; no exact zero-sum normalization."""
-    from bot.services.cf_rating import calculate
-    return calculate(participants, config)
+def performance_rating_update(
+    rating: int, performance: int, *, config: RatingConfig = RatingConfig(),
+) -> tuple[int, float, float]:
+    """Return (integer delta, raw delta, weight), independent of the field.
+
+    gap = abs(performance - rating)
+    weight = 0.2 + 0.4 * gap / (gap + 2800) by default: 25% at a
+    400-point gap, smoothly approaching 20%/60% for small/large gaps.
+    Round half away from zero, symmetrically for gains and losses.
+    """
+    _integer(rating, "rating")
+    _integer(performance, "performance")
+    difference = performance - rating
+    gap = abs(_finite(difference, "performance gap"))
+    fraction = 1 / (1 + config.gap_scale / gap) if gap else 0
+    weight = config.minimum_weight + (config.maximum_weight - config.minimum_weight) * fraction
+    raw_delta = difference * weight
+    delta = _round_delta(raw_delta)
+    return delta, raw_delta, weight
+
+
+def _round_delta(value: float) -> int:
+    return math.floor(abs(value) + 0.5) * (1 if value >= 0 else -1)
+
+
+def calculate_rating_changes(
+    participants: Sequence[RatedPerformance], *, config: RatingConfig = RatingConfig(),
+) -> dict[str, RatingChange]:
+    """Smooth toward absolute Perf, then add a small, bounded rank adjustment.
+
+    The main update depends only on the player's Rating and absolute Perf.
+    For N entrants and tied-position average r, rank bonus is
+    limit * (N + 1 - 2*r) / (N - 1 + prior). Defaults give +/-100 for
+    the first/last of three entrants and approach +/-300 in larger fields.
+    A singleton or entirely tied field gets zero bonus. Round each component
+    independently so the displayed components add exactly to the final delta.
+    """
+    ids, keys = set(), {}
+    ordered = list(participants)
+    for participant in ordered:
+        _identifier(participant.user_id, "user_id")
+        if participant.user_id in ids:
+            raise ValueError("duplicate user_id")
+        ids.add(participant.user_id)
+        for name in ("rating", "performance", "solved"):
+            _integer(getattr(participant, name), name)
+        if participant.solved < 0:
+            raise ValueError("solved must be non-negative")
+        penalty = _finite(participant.penalty_seconds, "penalty_seconds") if participant.solved else 0
+        last = _finite(participant.last_accepted_seconds, "last_accepted_seconds") if participant.solved else 0
+        if penalty < 0 or last < 0:
+            raise ValueError("penalty and last AC time must be non-negative")
+        keys[participant.user_id] = (-participant.solved, penalty, last)
+    ordered.sort(key=lambda participant: (keys[participant.user_id], participant.user_id))
+    ranks, start, n = {}, 0, len(ordered)
+    while start < n:
+        end = start + 1
+        while end < n and keys[ordered[end].user_id] == keys[ordered[start].user_id]:
+            end += 1
+        for participant in ordered[start:end]:
+            ranks[participant.user_id] = (start + 1, (start + 1 + end) / 2)
+        start = end
+    changes = {}
+    for participant in ordered:
+        key = keys[participant.user_id]
+        rank, average_rank = ranks[participant.user_id]
+        performance_delta, raw_performance_delta, weight = performance_rating_update(participant.rating, participant.performance, config=config)
+        raw_rank_bonus = config.rank_bonus_limit * (n + 1 - 2 * average_rank) / (n - 1 + config.rank_bonus_prior) if n > 1 else 0
+        rank_bonus = _round_delta(raw_rank_bonus)
+        delta = performance_delta + rank_bonus
+        changes[participant.user_id] = RatingChange(
+            user_id=participant.user_id, old_rating=participant.rating,
+            performance=participant.performance, solved=participant.solved,
+            penalty_seconds=key[1], last_accepted_seconds=key[2],
+            raw_delta=raw_performance_delta + raw_rank_bonus, delta=delta, new_rating=participant.rating + delta,
+            actual_rank=rank, weight=weight,
+            performance_delta=performance_delta, rank_bonus=rank_bonus,
+            raw_performance_delta=raw_performance_delta, raw_rank_bonus=raw_rank_bonus,
+        )
+    return changes
 
 
 def rate_contest(
     problems: Sequence[ContestProblem], contestants: Sequence[Contestant], *,
     performance_config: PerformanceConfig = PerformanceConfig(),
-    elo_config: EloConfig = EloConfig(),
+    rating_config: RatingConfig = RatingConfig(),
 ) -> dict[str, RatingChange]:
     """Pure Contest/Duel wrapper. Pass two contestants for a Duel.
 
@@ -250,4 +340,4 @@ def rate_contest(
             _performance(ordered, accepted, performance_config),
             standing.solved, standing.penalty_seconds, standing.last_accepted_seconds,
         ))
-    return calculate_rating_changes(participants, config=elo_config)
+    return calculate_rating_changes(participants, config=rating_config)

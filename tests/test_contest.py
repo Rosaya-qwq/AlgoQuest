@@ -152,7 +152,7 @@ def test_ac_penalty_uses_receipt_time_prior_valid_rejections_and_ignores_unsolve
     assert uncertain  # An earlier undecided run may change first AC time/penalty.
 
 
-def test_end_settlement_once_cf_style_and_cleanup_does_not_change_difficulty(game):
+def test_end_settlement_once_perf_based_and_cleanup_does_not_change_difficulty(game):
     record=start(game,"20000","20001")
     submit(game,"20000",1,1400)
     submit(game,"20001",2,1500,verdict="WRONG_ANSWER")
@@ -162,7 +162,8 @@ def test_end_settlement_once_cf_style_and_cleanup_does_not_change_difficulty(gam
     assert board.roll_complete(game.cid)
     board.mark_published(game.cid)
     result=play.settle_contest(game.cid)
-    assert sum(row["delta"] for row in result.values())<=0
+    assert all(row['delta']==row['performance_delta']+row['rank_bonus'] for row in result.values())
+    assert all(abs(row['rank_bonus'])<=300 for row in result.values())
     assert result["20000"]["delta"]>0>result["20001"]["delta"]
     before={uid:play.account_rating("10000",uid) for uid in result}
     assert play.settle_contest(game.cid)==result

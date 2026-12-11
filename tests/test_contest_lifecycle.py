@@ -154,7 +154,9 @@ def test_submit_enrolls_zero_ac_but_views_and_pre_registration_do_not(game):
     reveal_all(game)
     board.mark_published(game.cid)
     result=play.settle_contest(game.cid)
-    assert list(result)==["101"] and result["101"]["delta"]==0
+    assert list(result)==["101"]
+    assert result['101']['rank_bonus']==0
+    assert result['101']['delta']==result['101']['performance_delta']<0
 
 
 def test_acm_minute_penalty_only_counts_failures_before_first_ac(game):
@@ -343,7 +345,7 @@ def test_publication_order_final_rank_then_problem_ids_then_rating(plugin,game):
     assert final<ids<rating
     assert not any("CF1A" in text for text in sent[:ids])
     before={uid:play.account_rating("10000",uid) for uid in ["101","102"]}
-    assert sum(before.values())==2998
+    assert before=={'101':1483,'102':1363}
     play.settle_contest(game.cid)
     assert {uid:play.account_rating("10000",uid) for uid in before}==before
     with store.connection() as db:
@@ -374,7 +376,7 @@ def test_real_command_handlers_route_contest_before_private_practice_permissions
     assert "实时榜" in str(bot.call_api.call_args.kwargs["message"])
 
 
-def test_twenty_player_offline_full_lifecycle_uses_cf_rating_and_excludes_dq(plugin,game,monkeypatch):
+def test_twenty_player_offline_full_lifecycle_uses_perf_rating_and_excludes_dq(plugin,game,monkeypatch):
     mod,bot=plugin
     store.replace_items(game.cid,[task(i) for i in range(1,6)],bot_id="10000")
     for gid in [111,222]:
@@ -609,7 +611,7 @@ def test_delivery_failure_backoff_persists_and_partial_chunks_do_not_reset(plugi
     assert dispatch.status(game.cid,"222","pdf")=="ready"
 
 
-def test_permanently_failing_group_does_not_block_rolling_or_cf_rating(plugin,game,monkeypatch):
+def test_permanently_failing_group_does_not_block_rolling_or_perf_rating(plugin,game,monkeypatch):
     mod,bot=plugin
     start(game)
     submit(game,101,1,50)
@@ -636,7 +638,7 @@ def test_permanently_failing_group_does_not_block_rolling_or_cf_rating(plugin,ga
         assert store.get_contest(game.cid)["maintenance_done"]
     asyncio.run(run())
     assert play.has_settlement(game.cid)
-    assert sum(play.account_rating("10000",uid) for uid in ["101","102"])==2998
+    assert [play.account_rating('10000',uid) for uid in ['101','102']]==[1483,1268]
     assert dispatch.status(game.cid,"222")=="skipped"
     assert dispatch.status(game.cid,"222","pdf")=="skipped"
     assert not dispatch.pending_alerts("10000")

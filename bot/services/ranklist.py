@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import io
 import re
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import httpx
 from PIL import Image, ImageDraw, ImageFont
 from nonebot.log import logger
 
@@ -18,6 +16,7 @@ from bot.services.submission import get_rank_entries as get_practice_rank_entrie
 from bot.services.contest_play import account_ratings
 from bot.services.contest_store import initial_rating
 from bot.services.rating_colors import rating_rgb,COLORS
+from bot.services import avatars as avatar_service
 
 
 RANKLIST_DIR = runtime_data_dir() / "submissions/ranklist"
@@ -182,17 +181,8 @@ async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None
 
 
 async def _download_avatars(user_ids: list[str], *, size: int = 72) -> dict[str, Image.Image]:
-    avatars: dict[str, Image.Image] = {}
-    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-        for user_id in user_ids:
-            try:
-                response = await client.get(f"https://q1.qlogo.cn/g?b=qq&nk={user_id}&s={640 if size>100 else 100}")
-                response.raise_for_status()
-                avatar = Image.open(io.BytesIO(response.content)).convert("RGBA")
-                avatars[user_id] = _circle_avatar(avatar.resize((size, size), Image.LANCZOS))
-            except Exception:
-                logger.warning(f"Failed to download QQ avatar for {user_id}")
-    return avatars
+    images = await avatar_service.download_avatars(user_ids, size=size)
+    return {uid: _circle_avatar(image) for uid, image in images.items()}
 
 
 def _draw_rank_row(
