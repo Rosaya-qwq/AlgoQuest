@@ -39,6 +39,15 @@ def test_first_run_config_creation_preserves_existing_secrets(tmp_path, capsys):
     assert "private-key-do-not-log" not in capsys.readouterr().out
 
 
+def test_ping_directory_configuration_accepts_images_and_rejects_empty_folder(tmp_path):
+    (tmp_path/'.env').write_text('SUPERUSERS=["10000"]\nDEEPSEEK_API_KEY=test-key\nALGOQUEST_PING_IMAGE_ENABLED=true\nALGOQUEST_PING_IMAGE_PATH=source/ping\n')
+    images=tmp_path/'source/ping';images.mkdir(parents=True)
+    assert any('no supported images' in error for error in deploy.validate_config(tmp_path,create=False))
+    (images/'notes.txt').write_text('skip')
+    (images/'ping-001.PNG').write_bytes(b'image')
+    assert not deploy.validate_config(tmp_path,create=False)
+
+
 def test_data_reset_deletes_only_contents_and_keeps_configuration(tmp_path):
     (tmp_path / ".env").write_text("ALGOQUEST_DATA_DIR=\n")
     data = tmp_path / "data"

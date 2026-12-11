@@ -124,7 +124,11 @@ def validate_config(root: Path, *, create: bool = True) -> list[str]:
             image = Path(source).expanduser()
             if not image.is_absolute():
                 image = root / image
-            if not image.is_file():
+            if image.is_dir():
+                extensions={'.png','.jpg','.jpeg','.gif','.webp','.bmp'}
+                if not any(item.is_file() and item.suffix.lower() in extensions for item in image.iterdir()):
+                    errors.append("The configured /ping image directory has no supported images.")
+            elif not image.is_file():
                 errors.append("The configured /ping image is missing; copy source/ or fix ALGOQUEST_PING_IMAGE_PATH.")
     return errors
 
