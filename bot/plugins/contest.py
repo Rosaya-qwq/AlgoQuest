@@ -437,7 +437,8 @@ async def try_rank(bot,event,text: str) -> bool:
     try:
         cid=store.resolve_id(text.strip(),bot_id=str(bot.self_id))
         names=await _contest_names(bot,cid)
-        notice=await rendering.render_standings(cid,bot_id=str(bot.self_id),names=names)
+        reveal_frozen=isinstance(event,PrivateMessageEvent) and is_superuser(event)
+        notice=await rendering.render_standings(cid,bot_id=str(bot.self_id),names=names,reveal_frozen=reveal_frozen)
         store.get_contest(cid)
         await _event_notice(bot,event,notice)
     except (ValueError,store.ContestError) as exc:

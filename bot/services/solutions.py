@@ -17,7 +17,7 @@ from bot.services.tutorials import (
 )
 
 SOLUTION_DIR = runtime_data_dir() / "solutions"
-SOLUTION_RENDER_VERSION = 3
+SOLUTION_RENDER_VERSION = 4
 _locks: dict[str, asyncio.Lock] = {}
 
 
@@ -67,17 +67,19 @@ async def render_solution_image(problem: Any) -> Path:
     async with _locks.setdefault(key, asyncio.Lock()):
         reference = await problem_reference(problem)
         text = (problem.ai_brief or "").strip()
-        if not text or text.startswith(("简要题解生成失败", "未配置 DEEPSEEK_API_KEY")):
-            if reference.content.strip():
-                # Keep the selected reference's prose and illustration positions intact.
-                text = reference.content
-            else:
-                text = await generate_solution_brief(
-                    {"source": problem.source, "contest_id": problem.contest_id,
-                     "index": problem.index, "name": problem.original_name,
-                     "tags": problem.tags},
-                    problem.statement_text, difficulty_key=problem.difficulty,
-                )
+        if not text or text.startswith(("简要题解生成失败", "未配置 DEEPSEEK_API_KEY")) or _contains_code(text):
+            text = await generate_solution_brief(
+                {"source": problem.source, "contest_id": problem.contest_id,
+                 "index": problem.index, "name": problem.original_name,
+                 "tags": problem.tags},
+                problem.statement_text, tutorial_text=reference.content,
+                tutorial_url=reference.url,difficulty_key=problem.difficulty,
+            )
+            if _contains_code(text):
+                raise RuntimeError('题解仍包含代码，请稍后重新生成文字讲解。')
+            if not text.strip() or text.startswith(('简要题解生成失败','未配置 DEEPSEEK_API_KEY')):
+                raise RuntimeError('题解暂时生成失败，未把错误或参考代码当作题解缓存。')
+            problem.ai_brief = text
         solution_links = image_links(text, reference.url)
         reference_links = image_links(reference.content, reference.url)
         links = list(dict.fromkeys(solution_links + reference_links))
@@ -86,7 +88,8 @@ async def render_solution_image(problem: Any) -> Path:
             for url, _ in links:
                 if url not in assets:
                     assets[url] = await cache_image(client, url)
-        blocks = _solution_blocks(text, assets, base_url=reference.url)
+        from bot.services.problem_random import _sanitize_block_math
+        blocks = _sanitize_block_math(_solution_blocks(text, assets, base_url=reference.url))
         used = {url for url, _ in solution_links}
         appendix = [(url, alt) for url, alt in reference_links if url not in used]
         if appendix:
@@ -120,3 +123,7 @@ async def render_solution_image(problem: Any) -> Path:
             finally:
                 temporary.unlink(missing_ok=True)
         return path
+
+
+def _contains_code(text: str) -> bool:
+    return bool(re.search(r'(?m)^\s*(?:`{3,}|~{3,}|#include\b|(?:int|signed)\s+main\s*\(|def\s+\w+\s*\()',text))

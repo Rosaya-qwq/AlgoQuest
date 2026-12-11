@@ -96,14 +96,14 @@ def test_disabled_and_insufficient_quota_use_deepseek(gpt, monkeypatch):
     assert not gpt.calls
 
 
-def test_gpt_failure_falls_back_and_cooldown_does_not_repeat_model_calls(gpt, monkeypatch):
+def test_gpt_failure_does_not_put_later_requests_in_a_cooldown(gpt, monkeypatch):
     monkeypatch.setattr(gpt, "failed", True)
     fallback = AsyncMock(return_value="DeepSeek")
     async def run():
         assert await ai.route_completion(kind="judge", system="", prompt="", fallback=fallback) == "DeepSeek"
         assert await ai.route_completion(kind="solution", system="", prompt="", fallback=fallback) == "DeepSeek"
     asyncio.run(run())
-    assert len(gpt.calls) == 1 and fallback.await_count == 2
+    assert len(gpt.calls) == 2 and fallback.await_count == 2
 
 
 def test_shared_route_serializes_subscription_requests_and_checks_quota_each_time(gpt):

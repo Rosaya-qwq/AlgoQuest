@@ -143,3 +143,10 @@
 - ai_setup联网操作前ensure_proxy，status/logout不启动代理；CodexRPC在本机有登录后也先通过to_thread恢复代理。AI_PROXY_AUTOSTART示例默认false、个人/服务器true；pytest隔离为false，代理测试用假进程/节点。普通同步仍排除.private，不可因为本次单独授权把整个私有目录或GPT认证文件上传。
 
 - 最新分工：GPT默认全用6.1 Sol，翻译/估值medium，日常判题/题解/GPT比赛复核high。比赛开启CONTEST_FLASH_FIRST_ENABLED：Flash首判0.4/0.4，无明确核心FAIL可直接AC；否则仅把原始题面/提交/参考交GPT复核（比赛仍0.3/0.3），不夹带Flash意见。GPT不可用直接复用首判归一化结果，不能重复DS调用或按0.3重判Flash低分AC。取消传播；Flash默认30s超时可交GPT。test_contest_hybrid_judge覆盖。用户明确授权这次实测延迟，记录在.private/verification，不得把真实AI调用加入pytest。
+
+## 2026-12-11晚公式、脚注、题解和私聊榜
+
+- 取消GPT跨请求冷却；GPT_TIMEOUT_SECONDS默认/个人/服务器为300，quota仍15。CodexRPC.stage区分代理/初始化/账号/额度/thread/turn/model_response；日志仅安全异常类型、阶段和耗时，不打印原始错误/认证内容。手工短调用出现90s超时和13.22s成功；不能假定代理永远不可用或账号失效。
+- 新题面不显示模型脚注，空footer不生成横线；真实模型保存在translation_model，obfuscation=deepseek仅旧启用标记。行内[IMG]在段落/列表/note内按顺序恢复data URI并核对数量，AI纯文本只保留[image]避免base64膨胀。CF482C的11处缺图只修正文和PNG，不换题、不提升RENDER_VERSION或清状态。
+- 数学源码必须HTML转义，CF297E参考$x<y$曾被当成标签吞文；题解使用_sanitize_block_math，MathJax merror拒绝缓存。source/translation_examples.json含原4题配套Sol high题解，固定四段，不输出代码/伪代码。无缓存或缓存带代码时统一调用AI补全参考；禁止直接渲染参考代码。保留引用图和附录图。DS题解回退最多12288输出token并检查截断。
+- 只有超管私聊try_rank传reveal_frozen=True，完整实时榜不标最终榜；普通私聊及所有群消息仍封榜，不能改变revealed/published或结算。四种身份/会话组合有隔离回归。所有自动测试模拟AI/QQ，真实生成示例仅限用户本次授权的手工步骤。

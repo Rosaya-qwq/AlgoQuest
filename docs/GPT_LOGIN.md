@@ -122,8 +122,7 @@ CONTEST_FLASH_MIN_CONFIDENCE=0.4
 CONTEST_FLASH_TIMEOUT_SECONDS=30
 GPT_MIN_REMAINING_PERCENT=10
 GPT_QUOTA_TIMEOUT_SECONDS=15
-GPT_TIMEOUT_SECONDS=180
-GPT_RETRY_COOLDOWN_SECONDS=60
+GPT_TIMEOUT_SECONDS=300
 GPT_CODEX_HOME=.private/codex
 GPT_HTTP_PROXY=
 ```
@@ -142,3 +141,5 @@ GPT_HTTP_PROXY=
 
 - 登录、设备码与凭据存储：https://learn.chatgpt.com/docs/auth
 - 官方app-server的账号与额度接口：https://learn.chatgpt.com/docs/app-server
+
+GPT请求默认最多300秒；取消60秒跨请求冷却。当前失败只回退当前请求，后续请求重新尝试。排查时先看日志中的stage与elapsed，区分账号/额度查询和模型作答超时，不需要因一次生成超时立即登出。

@@ -428,6 +428,7 @@ class RenderedProblem:
 
     statement_blocks: list[dict[str, Any]] = field(default_factory=list)
     anonymous: bool = False
+    translation_model: str = ""
 
     @property
     def key(self) -> str:
@@ -1089,16 +1090,15 @@ async def _render_problem(
 
     # DeepSeek only processes text blocks.
     obfuscation_mode: str = "disabled"
-    deepseek_model: str = ""
+    translation_model: str = ""
     try:
         from bot.services.deepseek import DeepSeekClient
 
         deepseek = DeepSeekClient(difficulty_key=difficulty_key)
         if deepseek.enabled:
-            deepseek_model = deepseek._model
             obfuscated = await deepseek.obfuscate_statement(statement_blocks)
             if obfuscated:
-                deepseek_model = getattr(deepseek,"model_used",deepseek._model)
+                translation_model = getattr(deepseek,"model_used",deepseek._model)
                 statement_blocks = _restore_image_data(obfuscated, statement_blocks)
                 statement_blocks = _sanitize_block_math(statement_blocks)
                 obfuscation_mode = "deepseek"
@@ -1128,7 +1128,6 @@ async def _render_problem(
 
     # Build HTML and render.
     difficulty = DIFFICULTIES_BY_SOURCE[source][difficulty_key]
-    footer = deepseek_model if obfuscation_mode == "deepseek" else ""
 
     from bot.services.html_render import build_html, render_html_to_png
 
@@ -1142,7 +1141,7 @@ async def _render_problem(
         blocks=all_blocks,
         sample_pairs=[],
         image_paths=[],
-        footer_text="" if anonymous else footer,
+        footer_text="",
     )
 
     if render_image:
@@ -1164,6 +1163,7 @@ async def _render_problem(
         time_limit=limits.get("time_limit", ""),
         memory_limit=limits.get("memory_limit", ""),
         obfuscation=obfuscation_mode,
+        translation_model=translation_model,
         ai_brief=ai_brief,
         statement_text=statement_text,
         tutorial_url=tutorial_url,
@@ -2032,7 +2032,9 @@ def _restore_image_data(
 ) -> list[dict[str, Any]]:
     image_payloads = _collect_image_payloads(original_blocks)
     image_index = 0
-    restored, _ = _restore_image_data_recursive(blocks, image_payloads, image_index)
+    restored, used = _restore_image_data_recursive(blocks, image_payloads, image_index)
+    if used != len(image_payloads):
+        raise ValueError('Translation dropped problem illustrations; preserve the original statement instead.')
     return restored
 
 
@@ -2059,6 +2061,8 @@ def _restore_image_data_recursive(
             if image_index < len(image_payloads):
                 new_block.update(image_payloads[image_index])
                 image_index += 1
+            else:
+                raise ValueError('Translation contains unmatched illustration placeholders.')
             restored.append(new_block)
         elif block_type == "note":
             new_block = dict(block)
@@ -2070,7 +2074,28 @@ def _restore_image_data_recursive(
             new_block["blocks"] = nested
             restored.append(new_block)
         else:
-            restored.append(block)
+            text = str(block.get('text',''))
+            if block_type != 'pre' and '[IMG]' in text:
+                from html import escape
+                fragments=[]
+                for part in re.split(r'(\[IMG\])',text):
+                    if part == '[IMG]':
+                        if image_index >= len(image_payloads):
+                            raise ValueError('Translation contains unmatched illustration placeholders.')
+                        payload=image_payloads[image_index]
+                        uri=payload.get('data_uri','')
+                        if not uri and payload.get('path'):
+                            image_path=Path(payload['path'])
+                            uri=_image_response_to_data_uri(image_path.read_bytes(),'image/png',str(image_path))
+                        if not uri:
+                            raise ValueError('Problem illustration has no image payload.')
+                        fragments.append('<img class="inline-illustration" src="'+escape(uri,quote=True)+'" alt="配图">')
+                        image_index += 1
+                    else:
+                        fragments.append(part)
+                restored.append({**block,'text':''.join(fragments)})
+            else:
+                restored.append(block)
     return restored, image_index
 
 
@@ -2186,7 +2211,7 @@ def _blocks_to_plain_text(blocks: list[dict[str, Any]]) -> str:
     lines: list[str] = []
     for block in blocks:
         block_type = block.get("type", "paragraph")
-        text = str(block.get("text", ""))
+        text = re.sub(r'<img\b[^>]*>','[image]',str(block.get("text", "")),flags=re.IGNORECASE)
         if block_type == "heading":
             lines.append(f"## {text}")
         elif block_type == "pre":
@@ -2782,13 +2807,6 @@ class ProblemImageRenderer:
                 y = self._layout_image(draw, operations, block["path"], self.margin_x, y, content_width)
             else:
                 y = self._layout_paragraph_with_math(draw, operations, block_text, self.margin_x, y, content_width)
-
-        footer = self.obfuscation_note or " "
-        y += 8
-        operations.append({"kind": "rule", "y": y})
-        y += 24
-        operations.append({"kind": "text", "text": footer, "font": self.font_footer, "xy": (self.margin_x, y), "fill": self.muted})
-        y += self._line_height(self.font_footer)
 
         height = int(y + self.bottom_margin + 38)
         image = Image.new("RGB", (self.width, height), self.background)
@@ -3546,6 +3564,7 @@ def _read_rendered_problem(raw: Any) -> RenderedProblem | None:
             tutorial_text=str(raw.get("tutorial_text") or ""),
             render_version=render_version,
             statement_blocks=raw.get("statement_blocks") if isinstance(raw.get("statement_blocks"),list) else [],
+            translation_model=str(raw.get('translation_model') or ''),
             anonymous=bool(raw.get("anonymous",False)),
         )
     except (KeyError, TypeError, ValueError):

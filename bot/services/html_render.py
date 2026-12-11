@@ -108,6 +108,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   code { font-size: 0.92em; }
   img { display: block; max-width: 100%; height: auto; margin: 14px auto; border-radius: 8px; }
+  img.inline-illustration { display: inline-block; margin: 0 3px; vertical-align: middle; border-radius: 0; }
   table { border-collapse: collapse; margin: 12px 0; width: 100%; }
   td, th { border: 1px solid #cbd5e1; padding: 6px 12px; text-align: center; }
   .footer {
@@ -230,7 +231,7 @@ def build_html(
     html = html.replace("{title}", _escape(title))
     html = html.replace("{meta_bar}", _build_meta_bar(subtitle, tag_label, meta_items))
     html = html.replace("{body}", "\n".join(body_parts))
-    html = html.replace("{footer_text}", _escape(footer_text))
+    html = html.replace('<div class="footer">{footer_text}</div>', '<div class="footer">'+_escape(footer_text)+'</div>' if footer_text else '')
     return html
 
 
@@ -280,8 +281,14 @@ async def render_html_to_png(html: str, output_path: Path, *, width: int = 960, 
                       }
                     }"""
                 )
-            except Exception:
-                logger.warning("Final MathJax/font settle step failed; capturing anyway")
+            except Exception as exc:
+                await browser.close()
+                raise RuntimeError('公式或图片排版尚未完成，未缓存不完整图片。') from exc
+
+            errors=await page.locator('[data-mjx-error], [data-mml-node="merror"], mjx-merror').count()
+            if errors:
+                await browser.close()
+                raise RuntimeError(f'数学公式包含 {errors} 处排版错误，未生成错误图片。')
 
             await page.wait_for_timeout(1800)
             if fit_content:
@@ -370,14 +377,14 @@ def _escape_markdown_inline(text: str) -> str:
         if text.startswith("$$", i):
             end = text.find("$$", i + 2)
             if end != -1:
-                rendered.append(text[i : end + 2])
+                rendered.append(_escape(text[i : end + 2]))
                 i = end + 2
                 continue
 
         if text[i] == "$":
             end = text.find("$", i + 1)
             if end != -1 and end > i + 1:
-                rendered.append(text[i : end + 1])
+                rendered.append(_escape(text[i : end + 1]))
                 i = end + 1
                 continue
 

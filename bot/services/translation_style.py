@@ -33,3 +33,13 @@ def translation_examples_prompt() -> str:
             '</translation_example>'
         )
     return '\n\n'.join(parts)
+
+
+@lru_cache(maxsize=1)
+def solution_examples_prompt() -> str:
+    examples = json.loads((PROJECT_ROOT/'source/translation_examples.json').read_text(encoding='utf-8'))['examples']
+    parts = ['以下为题解风格示例。只参考结构、讲解顺序和详略，不把示例结论套到当前题目。']
+    for index,example in enumerate(examples,1):
+        if example.get('solution'):
+            parts.append(f'<solution_example index="{index}">\n题面：\n{example["translation"]}\n题解：\n{example["solution"]}\n</solution_example>')
+    return '\n\n'.join(parts) if len(parts)>1 else ''

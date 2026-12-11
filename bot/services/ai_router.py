@@ -25,7 +25,6 @@ from bot.services.paths import PROJECT_ROOT
 
 load_dotenv(PROJECT_ROOT / ".env")
 _LOCKS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-_COOLDOWN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _MODEL_USED: ContextVar[str] = ContextVar("aq_ai_model_used", default="")
 
 
@@ -148,6 +147,7 @@ class CodexFailure(RuntimeError):
 
 class CodexRPC:
     def __init__(self):
+        self.stage = 'authentication'
         self.process: asyncio.subprocess.Process | None = None
         self.sequence = 0
         self.events: list[dict] = []
@@ -159,9 +159,11 @@ class CodexRPC:
         if not (home / "auth.json").is_file():
             raise CodexFailure("subscription_login_required")
         from bot.services.ai_proxy import ensure_proxy
+        self.stage = 'proxy_startup'
         await asyncio.to_thread(ensure_proxy)
         self.workspace = tempfile.TemporaryDirectory(prefix="aq-ai-")
         try:
+            self.stage = 'app_server_startup'
             self.process = await asyncio.create_subprocess_exec(
                 codex_command(), "app-server", "--listen", "stdio://",
                 "-c", 'model_provider="openai"',
@@ -184,11 +186,13 @@ class CodexRPC:
                 stderr=asyncio.subprocess.DEVNULL, limit=8 * 1024 * 1024,
             )
             async with asyncio.timeout(_number("GPT_QUOTA_TIMEOUT_SECONDS", 15, 2, 120)):
+                self.stage = 'initialization'
                 await self.request("initialize", {
                     "clientInfo": {"name": "algoquest", "title": "AlgoQuest AI", "version": "1.0"},
                     "capabilities": {"experimentalApi": True},
                 })
                 await self.send({"method": "initialized"})
+                self.stage = 'account_read'
                 account = await self.request("account/read", {"refreshToken": False})
             if (account.get("account") or {}).get("type") not in {"chatgpt", "chatgptAuthTokens"}:
                 raise CodexFailure("subscription_login_required")
@@ -246,11 +250,13 @@ class CodexRPC:
             self.events.append(message)
 
     async def quota(self) -> Quota:
+        self.stage = 'quota'
         result = await self.request("account/rateLimits/read", {})
         return parse_quota(result, minimum=_number("GPT_MIN_REMAINING_PERCENT", 10, 0, 100),
                            limit_id=os.getenv("GPT_QUOTA_LIMIT_ID", "codex").strip() or "codex")
 
     async def complete(self, *, system: str, prompt: str, json_output: bool, model: str, effort: str) -> str:
+        self.stage = 'thread_start'
         thread = await self.request("thread/start", {
             "model": model, "modelProvider": "openai", "ephemeral": True,
             "cwd": self.workspace.name, "approvalPolicy": "never", "sandbox": "read-only",
@@ -259,12 +265,14 @@ class CodexRPC:
             "config": {"developer_instructions": system, "project_doc_max_bytes": 0},
         })
         thread_id = thread["thread"]["id"]
+        self.stage = 'turn_start'
         turn = await self.request("turn/start", {
             "threadId": thread_id, "input": [{"type": "text", "text": prompt}],
             "effort": effort, "summary": "none", "serviceTierForTurn": "default",
         })
         turn_id = turn["turn"]["id"]
         outputs: dict[str, str] = {}
+        self.stage = 'model_response'
         while True:
             message = self.events.pop(0) if self.events else await self.receive()
             params = message.get("params") or {}
@@ -315,28 +323,28 @@ async def route_completion(*, kind: str, system: str, prompt: str,
     loop = asyncio.get_running_loop()
     lock = _LOCKS.setdefault(loop, asyncio.Lock())
     async with lock:
-        if loop.time() >= _COOLDOWN.get(loop, 0):
-            try:
-                async with asyncio.timeout(_number("GPT_TIMEOUT_SECONDS", 180, 5, 3600)):
-                    async with CodexRPC() as rpc:
-                        quota = await asyncio.wait_for(rpc.quota(), _number("GPT_QUOTA_TIMEOUT_SECONDS", 15, 2, 120))
-                        if quota.permitted:
-                            if kind == 'judge':
-                                from bot.services.judge_queue import mark_current
-                                mark_current('判题中')
-                            result = await rpc.complete(
-                                system=system, prompt=prompt, json_output=json_output,
-                                model=model_for_task(kind,profile),
-                                effort=effort_for_task(kind,profile),
-                            )
-                            _MODEL_USED.set(model_for_task(kind,profile))
-                            logger.info(f"AI route {kind}: GPT subscription")
-                            return result
-                        logger.info(f"AI route {kind}: DeepSeek ({quota.reason})")
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                reason = str(exc) if isinstance(exc, CodexFailure) else type(exc).__name__
-                logger.warning(f"AI route {kind}: DeepSeek fallback ({reason})")
-            _COOLDOWN[loop] = loop.time() + _number("GPT_RETRY_COOLDOWN_SECONDS", 60, 0, 3600)
+        started = loop.time()
+        rpc = CodexRPC()
+        try:
+            async with asyncio.timeout(_number("GPT_TIMEOUT_SECONDS", 300, 5, 3600)):
+                async with rpc:
+                    quota = await asyncio.wait_for(rpc.quota(), _number("GPT_QUOTA_TIMEOUT_SECONDS", 15, 2, 120))
+                    if quota.permitted:
+                        if kind == 'judge':
+                            from bot.services.judge_queue import mark_current
+                            mark_current('判题中')
+                        result = await rpc.complete(
+                            system=system, prompt=prompt, json_output=json_output,
+                            model=model_for_task(kind,profile),
+                            effort=effort_for_task(kind,profile),
+                        )
+                        _MODEL_USED.set(model_for_task(kind,profile))
+                        logger.info(f"AI route {kind}: GPT subscription ({loop.time()-started:.1f}s)")
+                        return result
+                    logger.info(f"AI route {kind}: DeepSeek ({quota.reason})")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, CodexFailure) else type(exc).__name__
+            logger.warning(f"AI route {kind}: DeepSeek fallback ({reason}; stage={getattr(rpc,'stage','unknown')}; elapsed={loop.time()-started:.1f}s)")
     return await use_deepseek()

@@ -94,9 +94,9 @@ def standings_document(record,rows,names,title,*,avatars: dict[str,str]|None=Non
     return table_document(title,'<table><thead>'+headings+'</thead><tbody>'+''.join(body)+'</tbody></table>')
 
 
-async def render_standings(cid: int,*,bot_id: str,names: dict[str,str],final: bool=False) -> ImageNotice:
+async def render_standings(cid: int,*,bot_id: str,names: dict[str,str],final: bool=False,reveal_frozen: bool=False) -> ImageNotice:
     record=store.get_contest(cid,bot_id=bot_id)
-    rows,frozen=board.standings(cid,bot_id=bot_id,final=final)
+    rows,frozen=board.standings(cid,bot_id=bot_id,final=final or reveal_frozen)
     title=f'{record["spec"].name} · {store.contest_id(record)} · '+('最终榜' if final or board.roll_complete(cid) else '封榜中' if frozen else '实时榜')
     avatars=await avatar_data_uris([row['user_id'] for row in rows])
     document=standings_document(record,rows,names,title,avatars=avatars)

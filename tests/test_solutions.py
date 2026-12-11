@@ -91,9 +91,10 @@ def test_solution_image_retries_missing_assets_and_reuses_complete_render(monkey
     assert rendered[1].index("AAAA") < rendered[1].index("证明思路") < rendered[1].index("BBBB")
 
 
-def test_reference_without_generated_brief_is_rendered_with_original_image_positions(monkeypatch, tmp_path):
+def test_reference_is_rewritten_by_ai_and_keeps_original_image_positions(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
     monkeypatch.setattr(solutions, "SOLUTION_DIR", tmp_path)
-    problem = SimpleNamespace(source="at", key="arc017_1", original_name="素数", difficulty="easy", rating=1000, ai_brief="")
+    problem = SimpleNamespace(source="at", key="arc017_1", contest_id=0,index='arc017_1',tags=[],statement_text='判定素数。', original_name="素数", difficulty="easy", rating=1000, ai_brief="")
     rendered = []
 
     async def ref(_):
@@ -108,10 +109,13 @@ def test_reference_without_generated_brief_is_rendered_with_original_image_posit
         path.write_bytes(b"PNG")
 
     monkeypatch.setattr(solutions, "problem_reference", ref)
+    generated=AsyncMock(return_value='先说明。\n\n![图](https://cdn.example/a.png)\n\n再证明。')
+    monkeypatch.setattr(solutions,'generate_solution_brief',generated)
     monkeypatch.setattr(solutions, "cache_image", image)
     monkeypatch.setattr(solutions, "render_html_to_png", render)
     asyncio.run(solutions.render_solution_image(problem))
     assert rendered[0].index("先说明") < rendered[0].index("AAAA") < rendered[0].index("再证明")
+    assert '先说明' in generated.await_args.kwargs['tutorial_text']
 
 
 def test_missing_tutorial_generates_solution_from_the_statement(monkeypatch,tmp_path):
@@ -132,3 +136,16 @@ def test_missing_tutorial_generates_solution_from_the_statement(monkeypatch,tmp_
     assert path.is_file() and '向上取整' in documents[0]
     assert generate.await_args.args[1]==problem.statement_text
     assert generate.await_args.kwargs['difficulty_key']=='easy'
+
+
+def test_cached_reference_code_is_not_rendered_and_generated_code_is_rejected(monkeypatch,tmp_path):
+    from unittest.mock import AsyncMock
+    import pytest
+    monkeypatch.setattr(solutions,'SOLUTION_DIR',tmp_path)
+    problem=SimpleNamespace(source='cf',key='1A',contest_id=1,index='A',tags=[],statement_text='覆盖广场',original_name='题目',difficulty='easy',ai_brief='```cpp\nint main(){}\n```')
+    monkeypatch.setattr(solutions,'problem_reference',AsyncMock(return_value=TutorialReference(content='只有代码。',url='')))
+    monkeypatch.setattr(solutions,'generate_solution_brief',AsyncMock(return_value='```cpp\nint main(){}\n```'))
+    render=AsyncMock();monkeypatch.setattr(solutions,'render_html_to_png',render)
+    with pytest.raises(RuntimeError,match='代码'):
+        asyncio.run(solutions.render_solution_image(problem))
+    render.assert_not_awaited()

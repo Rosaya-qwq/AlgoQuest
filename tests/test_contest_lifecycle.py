@@ -129,6 +129,30 @@ def test_default_and_explicit_freeze_and_case_sensitive_52_labels():
         problem_index("AA")
 
 
+@pytest.mark.parametrize('uid,group,visible',[(90001,None,True),(101,None,False),(90001,111,False),(101,111,False)])
+def test_only_superuser_private_rank_bypasses_freeze_without_changing_public_board(plugin,game,monkeypatch,uid,group,visible):
+    from bs4 import BeautifulSoup
+    mod,bot=plugin
+    start(game)
+    submit(game,101,1,50)
+    game.clock[0]=game.spec.start_at+51*60
+    group_config.set_group_config(111,group_config.GroupConfig(algo_enabled=True))
+    before=board.standings(game.cid)
+    assert before[1] and before[0][0]['solved']==0
+    send=AsyncMock();monkeypatch.setattr(mod,'_event_notice',send)
+    assert asyncio.run(mod.try_rank(bot,incoming('/ranklist C000001',uid=uid,group=group),'C000001'))
+    notice=send.await_args.args[2]
+    soup=BeautifulSoup(notice.document,'html.parser')
+    assert int(soup.select_one('td.solved').text)==int(visible)
+    assert ('实时榜' if visible else '封榜中') in notice.summary
+    after=board.standings(game.cid)
+    # Name resolution may refresh the username; scores and frozen cells stay intact.
+    assert after[1]==before[1]
+    assert [{k:v for k,v in row.items() if k!='name'} for row in after[0]]==[{k:v for k,v in row.items() if k!='name'} for row in before[0]]
+    with store.connection() as db:
+        assert not board.is_published(db,game.cid)
+
+
 def test_time_overlap_and_short_gap_rejected_but_exact_half_hour_allowed(game):
     with pytest.raises(store.ContestError,match="重叠"):
         store.create_contest(replace(game.spec,name="冲突",start_at=1300),bot_id="10000",creator_id="90001")

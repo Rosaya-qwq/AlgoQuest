@@ -215,11 +215,15 @@ async def send_solution_image(bot: Bot, event: Event, problem: RenderedProblem) 
         result = await bot.send(event, _reply_to_event(event) + MessageSegment.image(image.resolve().as_uri()))
     except Exception as exc:
         logger.warning(f"Failed to render/send solution image ({type(exc).__name__})")
+        from bot.services.solutions import _contains_code
+        fallback=problem.ai_brief or '这题暂时没有题解。'
+        if _contains_code(fallback):
+            fallback='这题题解还没整理好，稍后再试一下。'
         await bot.send(
             event,
             _reply_to_event(event) + MessageSegment.text(
                 f"{'CF' if problem.source == 'cf' else 'AT_'}{problem.key}\n"
-                "题解图片没生成出来，先发文字：\n" + (problem.ai_brief or "这题暂时没有题解。")
+                "题解图片没生成出来，先发文字：\n" + fallback
             ),
         )
         return

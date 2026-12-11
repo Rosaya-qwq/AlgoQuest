@@ -13,7 +13,7 @@ import httpx
 from dotenv import load_dotenv
 from nonebot.log import logger
 
-from bot.services.translation_style import TRANSLATION_STYLE, translation_examples_prompt
+from bot.services.translation_style import TRANSLATION_STYLE, translation_examples_prompt, solution_examples_prompt
 
 # NoneBot2 only loads its own config vars from .env.  Explicitly load
 # custom DEEPSEEK_* variables so they are visible in os.environ.
@@ -247,7 +247,7 @@ async def _deepseek_solution_brief(
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.2,
-        "max_tokens": min(deepseek_max_tokens(), 4096),
+        "max_tokens": min(deepseek_max_tokens(), 12288),
     }
 
     try:
@@ -256,6 +256,8 @@ async def _deepseek_solution_brief(
                 response = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
                 response.raise_for_status()
                 data = response.json()
+                if data['choices'][0].get('finish_reason')=='length':
+                    raise RuntimeError('题解未完整生成，请稍后重试。')
                 return data["choices"][0]["message"]["content"].strip()
     except Exception as exc:
         logger.exception("DeepSeek solution brief generation failed")
@@ -302,6 +304,10 @@ _SOLUTION_BRIEF_SYSTEM_PROMPT = (
     "内容包含核心观察、算法步骤和复杂度；如果题面信息不足，明确说明不确定。"
     "像在群里给同学讲题一样写。先用自然语言解释为什么会想到这个观察，再说按什么顺序做、各步解决什么问题，最后解释为什么得到答案以及复杂度。"
     "用短句把因果说清楚，不写‘综上所述’‘显而易见’或‘通过上述分析’等套话，不省略关键理由。"
+    "固定使用四段：## 核心观察、## 具体做法、## 为什么可行、## 复杂度。"
+    "禁止输出代码块、完整程序或伪代码；用自然语言和必要公式讲清做法。"
+    "洛谷或官方题解只作为待核对的参考，不照搬原文。参考只有代码或省略关键推理时，必须自行补齐观察、算法和理由。"
+    "所有公式用合法的 $...$ 或 $$...$$，不要把数学公式放到反引号里；遇到不完整的原文LaTeX，要按题意修复后再讲，不能复制损坏源码。"
 
 )
 
@@ -359,11 +365,13 @@ def _build_solution_brief_prompt(
         )
     return (
         "请基于下面的算法题面写一份同学能顺着读懂的中文题解。不要为简短而跳过关键联系。\n"
-        "要求：使用简体中文；不要输出代码；按怎么想到、具体怎么做、为什么成立、复杂度分段；"
+        "要求：使用简体中文；不要输出代码块、程序或伪代码；按核心观察、具体做法、为什么可行、复杂度四段讲；"
         "讲清关键步骤的目的、变量和公式含义，不堆无关实现细节，不用显然/易知代替解释。需要时给一个小例子帮助理解，但不要凑例子。公式使用 $...$ 或 $$...$$，公式前后说明它表示什么。"
         "修复参考原文中不合法的 LaTeX 格式，保持数学含义。"
         "如果提供了官方或洛谷社区题解，先核对是否匹配本题再总结。若参考中有配图，"
         "可在对应段落保留原始 Markdown 图片引用，不要编造或修改图片地址。\n\n"
+        + solution_examples_prompt()
+        + "\n\n以下是本次唯一需要讲解的题目：\n"
         f"来源：{problem_info.get('source', 'cf')}；题号：{problem_id}\n"
         f"名称：{problem_info.get('name', '')}\n"
         f"tags：{', '.join(problem_info.get('tags', []) or [])}\n\n"
