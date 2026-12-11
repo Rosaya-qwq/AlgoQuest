@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "description": "CF/AtCoder 共用的翻译示例。由 gpt-6.1-sol medium 生成，校对题意并统一章节顺序、约束位置及数学排版；只替换人物名，不改原场景。",
+  "examples": [
+    {
+      "source": "cf",
+      "problem_id": "CF4A",
+      "url": "https://codeforces.com/problemset/problem/4/A",
+      "retrieved_from": "https://www.luogu.com.cn/problem/CF4A",
+      "original": "## Problem Statement\n\nOne hot summer day Pete and his friend Billy decided to buy a watermelon. They chose the biggest and the ripest one, in their opinion. After that the watermelon was weighed, and the scales showed $ w $ kilos. They rushed home, dying of thirst, and decided to divide the berry, however they faced a hard problem.\n\nPete and Billy are great fans of even numbers, that's why they want to divide the watermelon in such a way that each of the two parts weighs even number of kilos, at the same time it is not obligatory that the parts are equal. The boys are extremely tired and want to start their meal as soon as possible, that's why you should help them and find out, if they can divide the watermelon in the way they want. For sure, each of them should get a part of positive weight.\n\n## Input\n\nThe first (and the only) input line contains integer number $ w $ ( $ 1<=w<=100 $ ) — the weight of the watermelon bought by the boys.\n\n## Output\n\nPrint YES, if the boys can divide the watermelon into two parts, each of them weighing even number of kilos; and NO in the opposite case.",
+      "translation": "## 题目描述\n\n一个炎热的夏日，劳伦斯和他的朋友阿贝尔决定买一个西瓜。他们挑了一个自认为最大、最熟的西瓜。称重后，秤上显示西瓜重 $w$ 千克。他们口渴难耐，急忙赶回家，准备把西瓜分开，却遇到了一个难题。\n\n劳伦斯和阿贝尔都非常喜欢偶数，因此他们希望把西瓜分成两份，使每份的重量都是偶数千克，但两份不一定要一样重。他们已经累极了，想尽快开吃，所以请你帮他们判断，能否按照他们的要求分西瓜。当然，每个人分到的西瓜重量都必须为正。\n\n## 输入格式\n\n输入仅一行，包含一个整数 $w$，表示他们买的西瓜的重量。\n\n## 输出格式\n\n如果可以把西瓜分成两份，且每份的重量都是偶数千克，输出 `YES`；否则输出 `NO`。\n\n## 数据范围\n\n- $1 \\leq w \\leq 100$",
+      "model": "gpt-6.1-sol",
+      "reasoning_effort": "medium"
+    },
+    {
+      "source": "cf",
+      "problem_id": "CF580A",
+      "url": "https://codeforces.com/problemset/problem/580/A",
+      "retrieved_from": "https://www.luogu.com.cn/problem/CF580A",
+      "original": "## Problem Statement\n\nKefa decided to make some money doing business on the Internet for exactly $ n $ days. He knows that on the $ i $ -th day ( $ 1<=i<=n $ ) he makes $ a_{i} $ money. Kefa loves progress, that's why he wants to know the length of the maximum non-decreasing subsegment in sequence $ a_{i} $ . Let us remind you that the subsegment of the sequence is its continuous fragment. A subsegment of numbers is called non-decreasing if all numbers in it follow in the non-decreasing order.\n\nHelp Kefa cope with this task!\n\n## Input\n\nThe first line contains integer $ n $ ( $ 1<=n<=10^{5} $ ).\n\nThe second line contains $ n $ integers $ a_{1},a_{2},...,a_{n} $ ( $ 1<=a_{i}<=10^{9} $ ).\n\n## Output\n\nPrint a single integer — the length of the maximum non-decreasing subsegment of sequence $ a $ .",
+      "translation": "## 题目描述\n\n塞西莉亚决定在互联网上做生意赚钱，恰好持续 $n$ 天。她知道，在第 $i$ 天（$1\\leq i\\leq n$），她能赚到 $a_{i}$ 的钱。塞西莉亚喜欢进步，因此她想知道序列 $a_{i}$ 中最长非递减连续子数组的长度。\n\n连续子数组是指序列中连续的一段。如果其中的所有数按非递减顺序排列，就称这个连续子数组是非递减的。\n\n请帮助塞西莉亚完成这个任务！\n\n## 输入格式\n\n第一行包含一个整数 $n$。\n\n第二行包含 $n$ 个整数 $a_{1},a_{2},...,a_{n}$。\n\n## 输出格式\n\n输出一个整数，表示序列 $a$ 中最长非递减连续子数组的长度。\n\n## 数据范围\n\n- $1 \\leq n \\leq 10^5$\n- $1 \\leq a_i \\leq 10^9$（$1 \\leq i \\leq n$）",
+      "model": "gpt-6.1-sol",
+      "reasoning_effort": "medium"
+    },
+    {
+      "source": "at",
+      "problem_id": "abc294_d",
+      "url": "https://atcoder.jp/contests/abc294/tasks/abc294_d?lang=en",
+      "original": "N people, with ID numbers 1, 2, \\dots, N, are lining up in front of a bank. There will be Q events. The following three kinds of events can happen.\n\n- `1`: The teller calls the person with the smallest ID number who has not been called.\n\n- `2 x`: The person with the ID number x comes to the teller for the first time. (Here, person x has already been called by the teller at least once.)\n\n- `3`: The teller again calls the person with the smallest ID number who has already been called but has not come.\n\nPrint the ID numbers of the people called by the teller in events of the third kind.\n\nConstraints\n\n- 1 \\leq N \\leq 5 \\times 10^5\n\n- 2 \\leq Q \\leq 5 \\times 10^5\n\n- There will not be an event of the first kind when all people have already been called at least once.\n\n- For each event of the second kind, the person with the ID number x has already been called by the teller at least once.\n\n- For each event of the second kind, the person with the ID number x will not come to the teller more than once.\n\n- There will not be an event of the third kind when all people who have already been called have come to the teller.\n\n- There is at least one event of the third kind.\n\n- All values in the input are integers.\n\nInput\n\nThe input is given from Standard Input in the following format, where \\text{event}_i denotes the i -th event:\n\n```\nN Q\r\n\\text{event}_1\r\n\\text{event}_2\r\n\\vdots\r\n\\text{event}_Q\r\n```\n\nThe description of each event is in one of the following formats:\n\n```\n1\r\n```\n\n```\n2 x\r\n```\n\n```\n3\r\n```\n\nOutput\n\nPrint X lines, where X is the number of events of the third kind. The i -th line should contain the ID number of the person called in the i -th event of the third kind.",
+      "translation": "## 题目描述\n\n$N$ 个人正在银行前排队，他们的编号为 $1, 2, \\dots, N$。接下来会发生 $Q$ 个事件，每个事件属于以下三种类型之一。\n\n- `1`：柜员劳伦斯叫到尚未被叫过的人中编号最小的人。\n- `2 x`：编号为 $x$ 的人第一次来到柜员劳伦斯面前。（此时，编号为 $x$ 的人已经被柜员劳伦斯叫过至少一次。）\n- `3`：柜员劳伦斯再次叫到已经被叫过、但尚未来到他面前的人中编号最小的人。\n\n请输出柜员劳伦斯在第三类事件中叫到的人的编号。\n\n## 输入格式\n\n输入从标准输入读入，格式如下，其中 $\\text{event}_i$ 表示第 $i$ 个事件：\n\n```text\nN Q\n\\text{event}_1\n\\text{event}_2\n\\vdots\n\\text{event}_Q\n```\n\n每个事件的描述为以下格式之一：\n\n```text\n1\n```\n\n```text\n2 x\n```\n\n```text\n3\n```\n\n## 输出格式\n\n输出 $X$ 行，其中 $X$ 为第三类事件的数量。第 $i$ 行应包含第 $i$ 个第三类事件中被叫到的人的编号。\n\n## 数据范围\n\n- $1 \\leq N \\leq 5 \\times 10^5$\n- $2 \\leq Q \\leq 5 \\times 10^5$\n- 当所有人都已经被叫过至少一次时，不会发生第一类事件。\n- 对于每个第二类事件，编号为 $x$ 的人已经被柜员劳伦斯叫过至少一次。\n- 对于每个第二类事件，编号为 $x$ 的人不会来到柜员劳伦斯面前超过一次。\n- 当所有已经被叫过的人都已来到柜员劳伦斯面前时，不会发生第三类事件。\n- 至少有一个第三类事件。\n- 输入中的所有数值均为整数。",
+      "model": "gpt-6.1-sol",
+      "reasoning_effort": "medium"
+    },
+    {
+      "source": "at",
+      "problem_id": "abc237_d",
+      "url": "https://atcoder.jp/contests/abc237/tasks/abc237_d?lang=en",
+      "original": "There is a sequence that contains one 0, A=(0). Additionally, you are given a string of length N, S=s_1s_2\\ldots s_N, consisting of `L` and `R`.\n\nFor each i=1, 2, \\ldots, N in this order, the following will be done.\n\n- If s_i is `L`, insert i to the immediate left of i-1 in A.\n\n- If s_i is `R`, insert i to the immediate right of i-1 in A.\n\nFind the final contents of A.\n\nConstraints\n\n- 1\\leq N \\leq 5\\times 10^5\n\n- N is an integer.\n\n- |S| = N\n\n- s_i is `L` or `R`.\n\nInput\n\nInput is given from Standard Input in the following format:\n\n```\nN\r\nS\r\n```\n\nOutput\n\nPrint the final contents of A, separated by spaces.",
+      "translation": "## 题目描述\n\n有一个仅包含一个 $0$ 的序列 $A=(0)$。另外，给定一个长度为 $N$、仅由 `L` 和 `R` 组成的字符串 $S=s_1s_2\\ldots s_N$。\n\n按 $i=1, 2, \\ldots, N$ 的顺序，依次执行以下操作：\n\n- 如果 $s_i$ 是 `L`，则在 $A$ 中将 $i$ 插入到 $i-1$ 的紧邻左侧。\n- 如果 $s_i$ 是 `R`，则在 $A$ 中将 $i$ 插入到 $i-1$ 的紧邻右侧。\n\n求 $A$ 的最终内容。\n\n## 输入格式\n\n输入通过标准输入给出，格式如下：\n\n```\nN\nS\n```\n\n## 输出格式\n\n输出 $A$ 的最终内容，各元素之间用空格分隔。\n\n## 数据范围\n\n- $1\\leq N \\leq 5\\times 10^5$\n- $N$ 是整数。\n- $|S| = N$\n- $s_i$ 是 `L` 或 `R`。",
+      "model": "gpt-6.1-sol",
+      "reasoning_effort": "medium"
+    }
+  ]
+}

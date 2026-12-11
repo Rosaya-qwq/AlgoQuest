@@ -25,6 +25,11 @@
 - `bot/services/deepseek.py::_parse_markdown_blocks(md_text)` 把 markdown 文本切成 blocks（heading / paragraph / list_item / pre / note / ...）。这是把任意 DeepSeek markdown 回复变成图片的入口。
 - 任何「要把一段 markdown 变成图片」的功能都应复用这三者，不要另写渲染。
 
+### 两站统一翻译
+
+- `translation_style.py` 定义CF/AtCoder共享规则，`source/translation_examples.json` 保存4组6.1 Sol medium生成并经题意校对的原文/译文。`_build_translation_prompt`把全部示例与最后的当前题面分开；GPT和DeepSeek回退使用相同提示词。人物名换成《白圣女与黑牧师》角色名，同人同名，不合并不同人物；编号群体/变量/代码/输入输出字面量不改，场景、物品和条件不改。章节顺序统一题目描述/输入格式/输出格式/数据范围/说明，保留约束作用域与结构标记。
+- 只影响新翻译，不提升RENDER_VERSION或清除当前/预备题与正文缓存。生成例子的真实GPT请求仅是用户本次授权的手工工作，不能加入pytest；离线回归用MockRPC/MockTransport，覆盖同一份few-shot传入两条路由、人物/字面量区别和标记保留。新增示例只保存原题文本和译文，不提交整页HTML、账户或抓取凭据。
+
 ### 参考题解与图片输出
 
 - bot/services/tutorials.py：洛谷登录 Cookie 只从 .env 读取；按 ?orderBy=time 最后一页最后一篇选取，缓存正文与配图。失效时回退已有缓存/官方参考。

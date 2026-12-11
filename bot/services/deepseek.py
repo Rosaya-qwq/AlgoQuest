@@ -13,6 +13,8 @@ import httpx
 from dotenv import load_dotenv
 from nonebot.log import logger
 
+from bot.services.translation_style import TRANSLATION_STYLE, translation_examples_prompt
+
 # NoneBot2 only loads its own config vars from .env.  Explicitly load
 # custom DEEPSEEK_* variables so they are visible in os.environ.
 _env_path = Path(".env")
@@ -98,7 +100,7 @@ def is_translation_enabled() -> bool:
     """Return True when statement translation is explicitly enabled.
 
     ``DEEPSEEK_OBFUSCATION`` is kept as a backward-compatible alias, but the
-    implementation no longer obfuscates story context.
+    story context is preserved; only individual character names are replaced.
     """
     val = _config(DEEPSEEK_TRANSLATION_ENABLED, "").strip().lower()
     if not val:
@@ -151,7 +153,7 @@ class DeepSeekClient:
             return blocks
 
     async def obfuscate_statement(self, blocks: list[dict[str, str]]) -> list[dict[str, str]]:
-        """Backward-compatible alias; no obfuscation is performed."""
+        """Backward-compatible alias; keep the setting and replace character names."""
         return await self.translate_statement(blocks)
 
     async def generate_brief(self, problem_info: dict[str, Any]) -> str:
@@ -264,8 +266,10 @@ _SYSTEM_PROMPT = (
     "You are a competitive programming problem translator. "
     "You receive a Codeforces or AtCoder problem statement and must:\n"
     "1. TRANSLATE only: Output in Simplified Chinese (zh-CN). Do not change the "
-    "story context, variables, constraints, input/output format, examples, or any "
-    "numerical values.\n"
+    "story context, variables, constraints, input/output format, or any "
+    "numerical values. The one authorized exception is character names: replace "
+    "individual people with names from Saint Cecilia and Pastor Lawrence, as "
+    "specified by the shared Chinese style rules below.\n"
     "2. FIX and PRESERVE LaTeX formulas: Use $...$ for inline math and $$...$$ "
     "for display math. Fix any malformed LaTeX delimiters (e.g. $$$, extra $, "
     "$$$...$$$, missing delimiters) to the standard form and remove redundant "
@@ -287,7 +291,8 @@ _SYSTEM_PROMPT = (
     "Make references, variable meanings, quantifiers and operation order explicit; "
     "split overloaded sentences where useful. Do not invent conditions, examples, "
     "algorithm hints or explanations absent from the source.\n"
-    "Output ONLY the translated markdown, no extra commentary."
+    "Output ONLY the translated markdown, no extra commentary.\n\n"
+    + TRANSLATION_STYLE
 )
 
 
@@ -304,20 +309,23 @@ _SOLUTION_BRIEF_SYSTEM_PROMPT = (
 def _build_translation_prompt(raw_text: str) -> str:
     return (
         "Translate the following competitive programming problem statement. "
-        "Do not obfuscate, rewrite, rename story objects, or change the problem "
-        "meaning. Keep all constraints, input/output format, examples, variables, "
+        "Keep the original setting and story objects; replace only individual "
+        "character names under the shared style rules. Do not change the problem "
+        "meaning. Keep all constraints, input/output format, variables, "
         "and LaTeX formulas exactly the same. Output and answer only in Simplified "
         "Chinese (zh-CN, 简体中文) using standard markdown format (no sample tests). "
         "Do not use italic formatting, do not wrap LaTeX formulas with markdown "
         "emphasis markers, and do not use _text_ for italic or __text__ for bold; "
         "use *text* or **text** for bold emphasis and backticks for inline "
-        "code/literals instead:\n\n"
+        "code/literals instead.\n\n"
+        + translation_examples_prompt()
+        + "\n\n下面是本次唯一需要翻译的题面：\n\n"
         + raw_text
     )
 
 
 def _build_obfuscation_prompt(raw_text: str) -> str:
-    """Backward-compatible alias; no obfuscation is requested."""
+    """Backward-compatible alias for translation with character-name replacement."""
     return _build_translation_prompt(raw_text)
 
 

@@ -183,7 +183,7 @@ GPT_HTTP_PROXY=http://127.0.0.1:17898
 
 ### DeepSeek 提交评审
 
-`/submit` 使用统一AI路由；`DEEPSEEK_API_KEY` 用作回退，未启用或未登录GPT时需要配置。题面 AI 只做中文翻译，不再做场景混淆。
+`/submit` 使用统一AI路由；`DEEPSEEK_API_KEY` 用作回退，未启用或未登录GPT时需要配置。题面翻译保留原题场景，只把人物称呼换成《白圣女与黑牧师》中的角色名；变量、编号、输入输出字面量和数学条件保持原意。
 
 ```env
 DEEPSEEK_API_KEY=你的API Key
@@ -229,7 +229,7 @@ Cookie 仅保存在不入 Git 的 `.env` 中，不会写入题解缓存或发送
 
 数学渲染首次下载固定版本 MathJax 完整 SVG 资源到 `data/render_assets/`，之后本地加载，无需每次访问 CDN 或下载数学字体。首次下载有三个镜像可回退；公式未渲染完成时不缓存含原始 LaTeX 的 PNG。
 
-新题自动使用翻译。此次渲染版本已递增至 19，重启后会按原有版本迁移机制重建旧题面和预备题缓存；榜单与题库缓存保留。更新配置和源码后需要重启 Bot。
+新题自动使用最新翻译规则。调整提示词不会清空当前题、预备题或正文缓存；已有题继续使用，之后新生成的译文采用新风格。更新配置和源码后需要重启 Bot。
 
 ### 个性化文案配置
 
@@ -296,18 +296,16 @@ DEEPSEEK_TRANSLATION_ENABLED=true # 设为 true 启用题面中文翻译
 ```
 
 - `DEEPSEEK_TRANSLATION_ENABLED=false` → 使用英文原始题面
-- `DEEPSEEK_TRANSLATION_ENABLED=true` → 只把题面翻译成简体中文，不改变题目背景和本意
-- 旧变量 `DEEPSEEK_OBFUSCATION=true` 仍兼容为“启用翻译”，但不会再混淆题面
+- `DEEPSEEK_TRANSLATION_ENABLED=true` → 翻译成简体中文，保留原题背景与本意，只替换人物名
+- 旧变量 `DEEPSEEK_OBFUSCATION=true` 仍兼容为“启用翻译”；不会改编原题场景
 - API 调用失败时自动回退为原始题面，不影响 `/giveup` 正常使用
 - DeepSeek 翻译、题解及练习判题共用异步锁，比赛判题另有并发上限。
 - 翻译、判题和题解在全部难度下使用 `.env` 中的 DeepSeek 模型，默认 `deepseek-flash`。旧版 `.env` 中的分任务、分难度模型变量已不再参与选模；部署时可删除这些旧行。
 - `DEEPSEEK_BASE_URL` 留空时自动使用 `https://api.deepseek.com`；填写自定义地址时必须包含 `http://` 或 `https://`，且只填写 API 根地址，不要追加 `/chat/completions`。
 
-**首次启用翻译后**，旧缓存题目仍是英文的。执行以下命令清除缓存：
+CF 和 AtCoder 共用“题目描述 → 输入格式 → 输出格式 → 数据范围 → 说明”的章节顺序；没有的内容不补写。术语统一，明确保留连续性、严格性、操作顺序与跨测试用例总和限制。具体人物换成塞西莉亚、劳伦斯等角色，同一人物前后一致；编号群体不逐个起名，输入输出中的名字等字面量也不能改。
 
-```bash
-rm -rf data/codeforces/rendered/* data/codeforces/states/* data/atcoder/rendered/* data/atcoder/states/*
-```
+`source/translation_examples.json` 保存四组经校对的原文/译文：CF4A、CF580A、AtCoder abc294_d、abc237_d。由6.1 Sol medium生成，两站和GPT/DeepSeek回退共用这四组示例。示例只供参考风格，不得把其中的条件、人物或数值带入当前题；旧缓存不会因此清空或换题。
 
 ### 题库抓取与缓存
 
