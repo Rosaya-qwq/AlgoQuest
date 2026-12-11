@@ -15,6 +15,7 @@ import tarfile
 import httpx
 from bot.services.ai_router import (CodexFailure,CodexRPC,codex_command,codex_environment,codex_home,subscription_quota)
 from bot.services.paths import PROJECT_ROOT
+from bot.services.ai_proxy import ensure_proxy,ProxyFailure
 PRIVATE_DIR=PROJECT_ROOT/'.private'
 
 
@@ -93,6 +94,9 @@ def main(argv=None):
     parser.add_argument('--browser',action='store_true',help='Use browser callback login instead of device auth')
     parser.add_argument('--codex-version',default='latest')
     args=parser.parse_args(argv)
+    if args.action in {'install-codex','login','switch-account','quota','test'}:
+        state=ensure_proxy()
+        if state!='disabled':print('本地代理：'+('已自动启动' if state=='started' else '已在运行，直接复用'),flush=True)
     if args.action=='install-codex':
         install_codex(args.codex_version)
         return 0
@@ -111,6 +115,9 @@ if __name__=='__main__':
         raise SystemExit(main())
     except CodexFailure as exc:
         print(f'GPT订阅暂不可用（{exc}）。先运行 login；登录后可用 quota 查看额度。')
+        raise SystemExit(1)
+    except ProxyFailure as exc:
+        print(f'项目代理启动失败（{exc}）。检查AI_PROXY_COMMAND、AI_PROXY_NODE_FILE和GPT_HTTP_PROXY。')
         raise SystemExit(1)
     except (OSError,ValueError,RuntimeError,httpx.HTTPError,asyncio.TimeoutError) as exc:
         print(f'操作未完成（{type(exc).__name__}）。检查Codex安装、GPT_HTTP_PROXY及登录状态。')

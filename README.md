@@ -157,7 +157,16 @@ GPT_HTTP_PROXY=
 
 `.private/codex` 是Bot独立登录目录，以上命令不会退出你当前普通Codex终端的账号；单个请求使用临时、无工具线程，不读取项目或QQ历史。`quota` 只查额度，不发模型请求。登录/换号后后续请求读取新的账号，可能需等待最多一个回退冷却周期；修改 `.env` 后需重启Bot。
 
-代理可选，仅 `GPT_HTTP_PROXY` 作用于Codex，不修改DeepSeek、抓题或系统代理。账号、代理节点、`.private/`、`.env` 都不进Git，普通同步也不上传 `.private/`。服务器必须单独安装Codex并登录，不能直接使用本机 `127.0.0.1` 的代理地址。参考[官方登录说明](https://learn.chatgpt.com/docs/auth)与[官方app-server文档](https://learn.chatgpt.com/docs/app-server)。
+代理仅供GPT使用，不修改DeepSeek、抓题或系统代理。设置 `AI_PROXY_AUTOSTART=true` 后，`ai_setup` 的登录/换号/额度/试用/安装操作会自动启动或复用项目代理；登出和本地状态不依赖网络。Bot调用GPT前也会恢复代理。启动使用文件锁防止重复进程，只监听本机回环，不抢占或停止已有端口的进程。
+
+```env
+AI_PROXY_AUTOSTART=true
+AI_PROXY_COMMAND=
+AI_PROXY_NODE_FILE=.private/proxy/node.json
+GPT_HTTP_PROXY=http://127.0.0.1:17898
+```
+
+代理二进制放在 `.private/bin/mihomo`（Windows为mihomo.exe），节点文件为单个Mihomo代理对象；运行配置、进程记录和日志都在 `.private/proxy/`。节点、账号、`.private/` 和 `.env` 都不进Git，普通同步也不上传 `.private/`。只有明确授权时才单独向服务器复制代理二进制和node.json；不复制 `.private/codex`。服务器使用自己的回环监听与独立GPT登录。参考[官方登录说明](https://learn.chatgpt.com/docs/auth)与[官方app-server文档](https://learn.chatgpt.com/docs/app-server)。
 
 ## DeepSeek AI 评审 / 中文翻译 / LaTeX 公式渲染 启用说明
 

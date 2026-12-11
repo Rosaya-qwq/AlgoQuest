@@ -145,6 +145,8 @@ class CodexRPC:
         home.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not (home / "auth.json").is_file():
             raise CodexFailure("subscription_login_required")
+        from bot.services.ai_proxy import ensure_proxy
+        await asyncio.to_thread(ensure_proxy)
         self.workspace = tempfile.TemporaryDirectory(prefix="aq-ai-")
         try:
             self.process = await asyncio.create_subprocess_exec(

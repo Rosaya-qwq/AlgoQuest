@@ -55,7 +55,7 @@
 - 用户已要求恢复GPT订阅接入：ai_router.py通过官方Codex app-server把翻译、练习/比赛判题、题解与无分题估值统一路由。默认模型gpt-6.2-astra，GPT_ENABLED、模型/思考强度、额度阈值/超时和GPT_HTTP_PROXY可配置；额度默认保留10%，不足/未知/未登录/错误回退DeepSeek。两种模型使用同一份最新口胡prompt和profile阈值，不能还原成旧证明验收。
 - Codex账号在.private/codex，启动强制ChatGPT认证与file存储，子进程剥离API Key，不使用API账单或额外credits绕过额度。每次独立临时无工具线程，禁止项目读取/命令/联网工具；未知工具事件拒绝并回退。原始错误/认证内容不可写日志。
 - scripts.ai_setup支持install-codex/login/logout/switch-account/status/quota/test，默认设备码，--browser回调登录。status只读本地状态，quota只查额度，test才发一次短请求。不能自动登出用户当前CLI账号，也不要把真实推理当作自动测试；tests/conftest默认GPT_ENABLED=false，GPT测试使用MockRPC。
-- .env、data、.private、.sync_vlab始终不进Git；代理节点和账号不上传服务器，普通同步始终排除.private。旧本地代理仅可在本地使用，未恢复代理节点管理/上传功能。服务器从官方源独立安装Codex，并由用户在服务器目录单独登录。保留.private/backups用户归档。
+- .env、data、.private、.sync_vlab始终不进Git；账号不上传服务器，普通同步始终排除.private；用户明确授权时仅单独传代理二进制与node.json。ai_proxy.py负责项目代理自动启动；仅回环HTTP端点，进程启动锁与双重端口检查，私有配置/日志600，不能打印节点信息或杀占用端口的未知进程。用户已明确授权此次仅代理上传服务器，不含账号。服务器从官方源独立安装Codex，并由用户在服务器目录单独登录。保留.private/backups用户归档。
 - 相关测试tests/test_ai_router.py、test_ai_setup.py、test_submission.py、test_tutorials.py、test_solutions.py覆盖路由/额度/取消/隐私边界与口胡新阈值；不向真实QQ发测试消息。
 
 ### AQ 与建赛（当前阶段）
@@ -133,3 +133,5 @@
 - /ping图片目录source/ping/，ping-001.png和ping-002.png每次random.choice；追加同格式编号文件即自动扩展。ALGOQUEST_PING_IMAGE_PATH支持目录/旧单文件/HTTP URL，空目录回退pong；原source/ping.png已改名，不可清理source资源。
 
 - 2026-12-11口胡标准更新：只看关键观察+正确实现路径，复杂度可估算；不再要求样例/额外数据/任何证明细节。output_schema去掉samples/extra_tests/proof及其文字输出，旧这些FAIL不可否决。核心FAIL仅understanding/key_observation/implementation_path/key_logic/complexity（后者只指明显超限）；参考test_submission的分模式门槛、历史字段忽略与实际profile传递测试。禁止以未写证明/样例/细节降低分数。
+
+- ai_setup联网操作前ensure_proxy，status/logout不启动代理；CodexRPC在本机有登录后也先通过to_thread恢复代理。AI_PROXY_AUTOSTART示例默认false、个人/服务器true；pytest隔离为false，代理测试用假进程/节点。普通同步仍排除.private，不可因为本次单独授权把整个私有目录或GPT认证文件上传。

@@ -42,6 +42,24 @@ def test_switch_account_logs_out_then_logs_in_and_stops_if_logout_fails(monkeypa
     auth.assert_called_once_with('logout')
 
 
+@pytest.mark.parametrize('action',['login','switch-account','install-codex','quota','test','logout','status'])
+def test_setup_automatically_starts_proxy_only_for_online_actions(monkeypatch,action):
+    events=[]
+    start=Mock(side_effect=lambda:events.append('proxy') or 'reused')
+    monkeypatch.setattr(setup,'ensure_proxy',start)
+    monkeypatch.setattr(setup,'auth_command',lambda *args,**kwargs:events.append('auth') or 0)
+    monkeypatch.setattr(setup,'install_codex',lambda *args:events.append('install'))
+    async def quota():events.append('quota')
+    async def trial():events.append('test');return 0
+    monkeypatch.setattr(setup,'quota_status',quota)
+    monkeypatch.setattr(setup,'trial',trial)
+    assert setup.main([action])==0
+    if action in {'logout','status'}:start.assert_not_called()
+    else:
+        start.assert_called_once()
+        assert events[0]=='proxy'
+
+
 @pytest.mark.parametrize('allowed',[False,True])
 def test_trial_checks_reserve_and_only_performs_one_short_request(monkeypatch,allowed):
     complete=AsyncMock(return_value='OK')
