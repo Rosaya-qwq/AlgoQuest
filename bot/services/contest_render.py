@@ -40,8 +40,8 @@ def table_document(title: str,body: str) -> str:
       h1{font-size:25px;margin-bottom:24px}table{width:100%;margin:0;border-collapse:separate;border-spacing:0;border:1px solid #e1e7f0;border-radius:12px;overflow:hidden}
       th{background:#edf3fa;color:#637189;font-size:13px;font-weight:600;height:46px;white-space:nowrap}td,th{border:0;border-bottom:1px solid #e4e9f1;padding:12px 9px;text-align:center}
       td{height:65px}tr:last-child td{border-bottom:0}tr:nth-child(even){background:#f8fafc}.name{text-align:left;min-width:190px;max-width:250px;overflow-wrap:anywhere}
-      .name b{font-size:16px}.name small{display:block;color:#9aa7ba;margin-top:3px;font-size:11px}.position{font-size:20px;font-weight:800;color:#718096;width:55px}
-      .top{color:#d39a21}.solved{font-size:21px;font-weight:800;color:#253b59}.penalty{color:#6b7b92;white-space:nowrap}.cell{min-width:58px;font-weight:700;font-size:17px;border-left:1px solid #e7edf5}
+      .name b{font-size:16px}.name small{display:block;color:#9aa7ba;margin-top:3px;font-size:11px}.position{font-size:20px;font-weight:800;color:#000000;width:55px}
+      .position.gold{color:#f59e0b}.position.silver{color:#94a3b8}.position.bronze{color:#b45309}.solved{font-size:21px;font-weight:800;color:#253b59}.penalty{color:#6b7b92;white-space:nowrap}.cell{min-width:58px;font-weight:700;font-size:17px;border-left:1px solid #e7edf5}
       .cell small{display:block;font-size:11px;font-weight:400;margin-top:4px}.ac{background:#d9f4e3;color:#237644}.first{background:#22abb4;color:white}.wa{background:#ffe5e8;color:#bc4c5a}.pending{background:#fff1c7;color:#9a721b}.empty{color:#c6cfdb}
       .positive{color:#139b65;font-weight:700}.negative{color:#d45367;font-weight:700}.rating{font-size:19px;font-weight:800}.muted{color:#94a3b8;font-size:13px}
     '''
@@ -77,7 +77,7 @@ def standings_document(record,rows,names,title) -> str:
             else:
                 color='empty'; content='·'
             cells.append(f'<td class="cell {color}">{content}</td>')
-        position='position top' if row['rank']<=3 else 'position'
+        position='position'+{1:' gold',2:' silver',3:' bronze'}.get(row['rank'],'')
         body.append(f'<tr><td class="{position}">{row["rank"]}</td><td class="name tex2jax_ignore"><b>{_escape(name)}</b><small>{_escape(uid)}</small></td><td class="solved">{row["solved"]}</td><td class="penalty">{row["penalty"]} min</td>'+''.join(cells)+'</tr>')
     if not body:
         body=[f'<tr><td colspan="{4+len(items)}" class="muted">还没有提交记录</td></tr>']
