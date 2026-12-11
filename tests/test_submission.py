@@ -548,7 +548,7 @@ def test_extract_json_object_accepts_fenced_and_noisy_response() -> None:
 
 def test_parse_review_payload_normalizes_inconsistent_verdict() -> None:
     low_score_accept = submission._parse_review_payload(
-        {"verdict": "ACCEPTED", "score": 0.4, "confidence": 0.9}
+        {"verdict": "ACCEPTED", "score": 0.39, "confidence": 0.9}
     )
     high_score_reject = submission._parse_review_payload(
         {"verdict": "INCOMPLETE", "score": 0.9, "confidence": 0.8}
@@ -595,7 +595,7 @@ def test_unknown_or_empty_checks_are_not_rejected() -> None:
             assert submission._parse_review_payload(payload).accepted, (key, value)
 
 
-@pytest.mark.parametrize("key", ["understanding", "key_logic", "samples", "extra_tests", "proof", "complexity"])
+@pytest.mark.parametrize("key", ["understanding", "key_observation", "implementation_path", "key_logic", "complexity"])
 def test_explicit_fail_checks_cannot_be_accepted(key: str) -> None:
     payload = _passing_review_payload()
     payload["checks"][key] = "FAIL"
@@ -618,14 +618,14 @@ def test_low_confidence_accept_is_uncertain() -> None:
 
 def test_downgraded_accept_does_not_publish_success_feedback() -> None:
     payload = _passing_review_payload()
-    payload["checks"]["proof"] = "FAIL"
+    payload["checks"]["implementation_path"] = "FAIL"
     payload["safe_feedback"] = ["本次提交通过。"]
     payload["summary"] = "本次提交通过。"
     review = submission._parse_review_payload(payload)
     assert not review.accepted
     assert "本次提交通过。" not in review.safe_feedback
     assert review.summary != payload["summary"]
-    assert any("证明思路" in item for item in review.safe_feedback)
+    assert any("实现路径" in item for item in review.safe_feedback)
 
 
 def test_judge_request_uses_json_thinking_and_retries_truncation(monkeypatch) -> None:
@@ -861,3 +861,60 @@ def test_new_writes_cannot_resurrect_legacy_points(monkeypatch, tmp_path):
     }})
     assert "rating" not in submission.USER_STATS_PATH.read_text().lower()
     assert "delta" not in submission.USER_STATS_PATH.read_text().lower()
+
+
+@pytest.mark.parametrize('profile,floor',[('practice',0.4),('contest',0.3)])
+def test_profile_thresholds_and_no_hidden_accepted_score_floor(profile,floor):
+    payload=_passing_review_payload()
+    payload.update(score=floor,confidence=floor)
+    assert submission._parse_review_payload(payload,profile=profile).accepted
+    payload['score']=floor-0.01
+    assert submission._parse_review_payload(payload,profile=profile).verdict=='INCOMPLETE'
+    payload.update(score=floor,confidence=floor-0.01)
+    assert submission._parse_review_payload(payload,profile=profile).verdict=='UNCERTAIN'
+
+
+@pytest.mark.parametrize('profile',['practice','contest'])
+@pytest.mark.parametrize('legacy',['proof','samples','extra_tests'])
+def test_samples_and_proof_cannot_veto_a_correct_outline(profile,legacy):
+    payload=_passing_review_payload()
+    payload['checks'][legacy]='FAIL'
+    payload.update(sample_simulation='未模拟',extra_tests=['未验证'],proof_check='没写证明')
+    review=submission._parse_review_payload(payload,profile=profile)
+    assert review.accepted
+    assert review.proof_check==review.sample_simulation=='' and review.extra_tests==[]
+
+
+@pytest.mark.parametrize('profile',['practice','contest'])
+def test_actual_core_errors_still_fail_at_high_confidence(profile):
+    for key in ['understanding','key_observation','implementation_path','key_logic','complexity']:
+        payload=_passing_review_payload()
+        payload['checks'][key]='FAIL'
+        assert submission._parse_review_payload(payload,profile=profile).verdict=='WRONG_ANSWER'
+
+
+@pytest.mark.parametrize('profile,accepted',[('practice',False),('contest',True)])
+def test_review_passes_profile_to_prompt_and_parser_without_proof_or_samples(monkeypatch,profile,accepted):
+    from bot.services import tutorials
+    from bot.services.tutorials import TutorialReference
+    problem=RenderedProblem(contest_id=1,index='A',rating=1000,tags=[],original_name='test',
+        url='https://example.test/1A',difficulty='easy',statement_image='unused',samples_image='unused',generated_at='now')
+    async def reference(*args,**kwargs): return TutorialReference(content='',url='')
+    captured=[]
+    async def judge(prompt,**kwargs):
+        body=json.loads(prompt);captured.append((body,kwargs))
+        payload={'verdict':'ACCEPTED','score':0.35,'confidence':0.35,'checks':{'understanding':'PASS','key_observation':'PASS','implementation_path':'PASS','complexity':'UNKNOWN'}}
+        return json.dumps(payload)
+    monkeypatch.setenv('DEEPSEEK_API_KEY','test-only')
+    monkeypatch.setattr(tutorials,'problem_reference',reference)
+    monkeypatch.setattr(submission,'_chat_for_submission',judge)
+    result=asyncio.run(submission.review_submission(problem=problem,problem_statement='Cover n by m with a by a tiles.',
+        user_solution='按两个方向各自向上取整，两个数量相乘。O(1)。',profile=profile))
+    assert result.accepted==accepted
+    body,kwargs=captured[0]
+    assert kwargs['profile']==body['review_policy']['profile']==profile
+    assert body['review_policy']['min_score']==submission.REVIEW_THRESHOLDS[profile][0]
+    assert not {'proof','samples','extra_tests'} & body['output_schema']['checks'].keys()
+    assert not {'proof_check','sample_simulation','extra_tests'} & body['output_schema'].keys()
+    assert body['review_policy']['required']==['关键观察','一条正确实现路径']
+    assert body['review_policy']['optional']==['复杂度量级']

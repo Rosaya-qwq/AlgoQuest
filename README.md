@@ -148,7 +148,7 @@ AQ_RATING_IMPOSSIBLE=2700,inf
 
 判题使用 `deepseek-flash`（官方当前对应 V4.1 Flash）的高强度思考和 JSON 输出模式。翻译、判题和题解统一读取 `DEEPSEEK_MODEL`，默认 `deepseek-flash`；旧的分任务、分难度模型配置仍不生效。`DEEPSEEK_JUDGE_MAX_TOKENS` 是独立的推理加回答预算，默认 131072；被截断时预算翻倍重试一次，最多 393216，异常或空结果不会写入榜单。`DEEPSEEK_TIMEOUT_SECONDS` 默认 1800 秒。
 
-**判题宽严度**：评审关键算法或具体构造，以及关键性质的证明思路。直观理由、交换思路、归纳方向或不变量的轮廓即可，不要求完整形式化证明、常规边界和实现细节。核心思路正确且没有确切反例时倾向通过；关键词堆砌、核心构造/证明缺失、明确逻辑错误和明显超限的复杂度仍不通过。不强制两组额外数据，辅助核验为 UNKNOWN 不会机械拒绝。checks 必须存在，score 与 confidence 至少 0.5；核心核验被明确判 FAIL 时不能通过。AI 思路评审不会编译运行程序。
+**判题宽严度**：只评审题目特定的关键观察，以及一条能得到正确答案的大致实现路径。不要求样例模拟、测试数据、证明或证明轮廓，也不要求完整状态转移、边界、下标和数据结构实现。复杂度最好给出量级，未写时可按路径合理估算，不能因没写复杂度而单独拒绝。score 衡量观察/路径的可行程度，confidence 衡量对该判断的把握，都不按讲解详细程度打分。练习门槛为 score/confidence 均至少 **0.4**，比赛均至少 **0.3**。只有关键词、需另发明关键算法才能补全、明确核心错误或明显超限时仍不通过。checks 整体缺失记 UNCERTAIN；旧 samples/extra_tests/proof 字段不再作为拒绝门槛，也不再要求模型生成。AI 思路评审不会编译运行程序。
 
 修改 `.env` 后需要重启 bot 服务。`.env` 不随 Git 提交；服务器使用自己的 `.env`，更新源码不会自动覆盖服务器密钥或本地配置。
 
@@ -656,7 +656,7 @@ ALGOQUEST_CONTEST_HELP_EXAMPLE="/contest name:蓝毛杯#0 times:YYYY/MM/DD,HH:MM
 
 ```text
 /current A
-/submit A 具体算法、构造和证明思路
+/submit A 关键观察、大致实现路径，最好带复杂度
 /ranklist C000001
 /ranklist C000001
 /rating

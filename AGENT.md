@@ -37,8 +37,8 @@
 - 逻辑 `bot/services/submission.py`：
   - `record_submission_result` 只记录提交/解题数，不再有 RatingUpdate 或加分算法；`SubmissionUpdate` 用于返回计数。旧 users.json 的积分字段在规范化时递归删除，保存时也不会恢复。
   - `bot/services/practice_migration.py` 在首次启动迁移统计并清理旧榜单/题解 PNG，保留题面、题库和参考配图。不要靠清空全部 data 或提升题面 RENDER_VERSION 来迁移。题库内部 rating 用于选难度，不能删除。
-  - 多段 submission 按时间合并，后文明确修正优先；公开反馈用简短口语，不泄露题解。系统提示默认倾向通过，仅要求关键构造和证明思路，不要求常规细节。
-  - 机械门槛在 `_parse_review_payload()`：只有核心核验项被显式 `FAIL` 才拦截；`UNKNOWN`/空/缺失视为「未被推翻」；阈值 `score ≥ 0.5`、`confidence ≥ 0.5`；`checks` 整体缺失记 UNCERTAIN。
+  - 多段 submission 按时间合并，后文明确修正优先；公开反馈用简短口语，不泄露题解。系统提示默认倾向通过，仅要求关键观察和一条正确实现路径，不要求样例、证明/证明轮廓或实现细节；复杂度最好有，未写可估算。
+  - 机械门槛在 `_parse_review_payload()`：只有核心核验项被显式 `FAIL` 才拦截；`UNKNOWN`/空/缺失视为「未被推翻」；REVIEW_THRESHOLDS中练习score/confidence均≥0.4、比赛均≥0.3，profile必须同时传入prompt和parser；accepted属性只读已归一化verdict，不可再叠加固定阈值；`checks` 整体缺失记 UNCERTAIN。
   - 要调宽严度：改 prompt 的倾向描述 + `_parse_review_payload` 的 `core_fail_keys` / 阈值。对应测试在 `tests/test_submission.py`。
 
 ### Contest / Duel Rating 核心
@@ -129,3 +129,5 @@
 - 2026-12-11修复：图片过期不可被_is_complete_rendered_problem判成缺题。完整性仅看正文；image_cache固定保护各题源cur_state/next_state图片，TTL与容量均不能淘汰。参考test_image_expiration_never_replaces_active_or_buffered_problem，CF/AT重复清图+两类补题及意外PNG丢失均不得改题号或调用_build_random_problem。
 
 - /ping图片目录source/ping/，ping-001.png和ping-002.png每次random.choice；追加同格式编号文件即自动扩展。ALGOQUEST_PING_IMAGE_PATH支持目录/旧单文件/HTTP URL，空目录回退pong；原source/ping.png已改名，不可清理source资源。
+
+- 2026-12-11口胡标准更新：只看关键观察+正确实现路径，复杂度可估算；不再要求样例/额外数据/任何证明细节。output_schema去掉samples/extra_tests/proof及其文字输出，旧这些FAIL不可否决。核心FAIL仅understanding/key_observation/implementation_path/key_logic/complexity（后者只指明显超限）；参考test_submission的分模式门槛、历史字段忽略与实际profile传递测试。禁止以未写证明/样例/细节降低分数。
