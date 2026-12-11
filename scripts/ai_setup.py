@@ -14,6 +14,7 @@ import tarfile
 
 import httpx
 from bot.services.ai_router import (CodexFailure,CodexRPC,codex_command,codex_environment,codex_home,subscription_quota)
+from bot.services.ai_router import model_for_task,effort_for_task
 from bot.services.paths import PROJECT_ROOT
 from bot.services.ai_proxy import ensure_proxy,ProxyFailure
 PRIVATE_DIR=PROJECT_ROOT/'.private'
@@ -74,7 +75,7 @@ async def quota_status():
         'reason':quota.reason,'windows_remaining':dict(quota.windows)},ensure_ascii=False,indent=2))
 
 
-async def trial():
+async def trial(profile='practice'):
     print('仅发送一次短请求进行试用，会使用少量订阅额度。',flush=True)
     async with asyncio.timeout(float(os.getenv('GPT_TIMEOUT_SECONDS','180'))):
         async with CodexRPC() as rpc:
@@ -83,7 +84,7 @@ async def trial():
                 print('暂不试用：'+quota.reason+'；请先登录或检查订阅剩余额度。')
                 return 2
             result=await rpc.complete(system='只进行一次连通性测试，只回复OK，不使用工具。',prompt='只回复OK。',
-                json_output=False,model=os.getenv('GPT_MODEL','gpt-6.2-astra'),effort='low')
+                json_output=False,model=model_for_task('judge',profile),effort=effort_for_task('judge',profile))
             print('GPT订阅试用返回：'+result[:200])
     return 0
 
@@ -93,6 +94,7 @@ def main(argv=None):
     parser.add_argument('action',choices=['install-codex','login','logout','switch-account','status','quota','test'])
     parser.add_argument('--browser',action='store_true',help='Use browser callback login instead of device auth')
     parser.add_argument('--codex-version',default='latest')
+    parser.add_argument('--profile',choices=['practice','contest'],default='practice',help='Select practice or contest GPT profile for the test action')
     args=parser.parse_args(argv)
     if args.action in {'install-codex','login','switch-account','quota','test'}:
         state=ensure_proxy()
@@ -105,7 +107,7 @@ def main(argv=None):
     if args.action=='switch-account':
         code=auth_command('logout')
         return code if code else auth_command('login',browser=args.browser)
-    if args.action=='test': return asyncio.run(trial())
+    if args.action=='test': return asyncio.run(trial(args.profile))
     asyncio.run(quota_status())
     return 0
 

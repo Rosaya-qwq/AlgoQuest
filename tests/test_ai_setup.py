@@ -50,7 +50,7 @@ def test_setup_automatically_starts_proxy_only_for_online_actions(monkeypatch,ac
     monkeypatch.setattr(setup,'auth_command',lambda *args,**kwargs:events.append('auth') or 0)
     monkeypatch.setattr(setup,'install_codex',lambda *args:events.append('install'))
     async def quota():events.append('quota')
-    async def trial():events.append('test');return 0
+    async def trial(*args,**kwargs):events.append('test');return 0
     monkeypatch.setattr(setup,'quota_status',quota)
     monkeypatch.setattr(setup,'trial',trial)
     assert setup.main([action])==0
@@ -60,8 +60,9 @@ def test_setup_automatically_starts_proxy_only_for_online_actions(monkeypatch,ac
         assert events[0]=='proxy'
 
 
+@pytest.mark.parametrize('profile',['practice','contest'])
 @pytest.mark.parametrize('allowed',[False,True])
-def test_trial_checks_reserve_and_only_performs_one_short_request(monkeypatch,allowed):
+def test_trial_checks_reserve_and_only_performs_one_short_request(monkeypatch,allowed,profile):
     complete=AsyncMock(return_value='OK')
     class FakeRPC:
         async def __aenter__(self):return self
@@ -69,11 +70,16 @@ def test_trial_checks_reserve_and_only_performs_one_short_request(monkeypatch,al
         async def quota(self):return ai_router.Quota(50 if allowed else 9,allowed,'ready' if allowed else 'reserve')
         async def complete(self,**kwargs):return await complete(**kwargs)
     monkeypatch.setattr(setup,'CodexRPC',FakeRPC)
-    assert asyncio.run(setup.trial())==(0 if allowed else 2)
+    monkeypatch.setenv('GPT_MODEL','gpt-6.1-sol')
+    monkeypatch.setenv('GPT_CONTEST_MODEL','gpt-6.1-terra')
+    monkeypatch.setenv('GPT_JUDGE_REASONING_EFFORT','high')
+    monkeypatch.setenv('GPT_CONTEST_REASONING_EFFORT','medium')
+    assert asyncio.run(setup.trial(profile))==(0 if allowed else 2)
     if allowed:
         complete.assert_awaited_once()
         assert complete.call_args.kwargs['prompt']=='只回复OK。'
-        assert complete.call_args.kwargs['effort']=='low'
+        assert complete.call_args.kwargs['effort']==('medium' if profile=='contest' else 'high')
+        assert complete.call_args.kwargs['model']==('gpt-6.1-terra' if profile=='contest' else 'gpt-6.1-sol')
     else:complete.assert_not_awaited()
 
 

@@ -1,6 +1,6 @@
 # AlgoQuest 的 GPT 订阅登录与换号
 
-默认模型为 `gpt-6.2-astra`，思考强度 `medium`。翻译、练习/比赛判题、题解和无分题估值共用这条路由。剩余额度达到10%才使用GPT，否则自动回退DeepSeek。判题仍只要求关键观察和正确实现路径，不因使用Astra而要求证明或实现细节。
+所有GPT调用统一使用 `gpt-6.1-sol`。翻译与无分题估值用medium，日常判题、题解与比赛GPT复核用high。比赛先用DeepSeek Flash判：score和confidence均至少0.4且核心核验没明确错误时直接通过，否则再由Sol独立复核。GPT保留订阅10%的额度门槛，无法使用时复用本次Flash结果，避免重复请求。口胡标准仍只要求关键观察和正确实现路径。
 
 ## 先选择登录在哪台机器
 
@@ -74,6 +74,8 @@ Vlab如果额外要求平台账号，请在终端按其提示登录；不要把�
 
 `test` 才会发一次很短的GPT请求，正常输出 `GPT订阅试用返回：OK`，会消耗少量订阅额度。额度不足或未知时，它会停止试用，不会偷偷用DeepSeek伪装成GPT成功。
 
+`test --profile contest` 仅检查比赛GPT复核所用模型的连通性，不执行Flash首判；正式比赛提交才走两级分流。
+
 ## 4. 登出Bot账号
 
 ```bash
@@ -108,8 +110,16 @@ Vlab如果额外要求平台账号，请在终端按其提示登录；不要把�
 
 ```env
 GPT_ENABLED=true
-GPT_MODEL=gpt-6.2-astra
+GPT_MODEL=gpt-6.1-sol
 GPT_REASONING_EFFORT=medium
+GPT_JUDGE_REASONING_EFFORT=high
+GPT_SOLUTION_REASONING_EFFORT=high
+GPT_CONTEST_MODEL=gpt-6.1-sol
+GPT_CONTEST_REASONING_EFFORT=high
+CONTEST_FLASH_FIRST_ENABLED=true
+CONTEST_FLASH_MIN_SCORE=0.4
+CONTEST_FLASH_MIN_CONFIDENCE=0.4
+CONTEST_FLASH_TIMEOUT_SECONDS=30
 GPT_MIN_REMAINING_PERCENT=10
 GPT_QUOTA_TIMEOUT_SECONDS=15
 GPT_TIMEOUT_SECONDS=180

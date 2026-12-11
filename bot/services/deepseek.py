@@ -283,15 +283,19 @@ _SYSTEM_PROMPT = (
     "marker block.\n"
     "5. Preserve unordered and ordered lists as markdown lists.\n"
     "6. Do NOT include sample test cases in the output.\n"
+    "7. Write natural, readable Chinese rather than word-for-word translation. "
+    "Make references, variable meanings, quantifiers and operation order explicit; "
+    "split overloaded sentences where useful. Do not invent conditions, examples, "
+    "algorithm hints or explanations absent from the source.\n"
     "Output ONLY the translated markdown, no extra commentary."
 )
 
 
 _SOLUTION_BRIEF_SYSTEM_PROMPT = (
     "你是算法竞赛题解助手。当前题目已经结束，因此可以公开简要题解。"
-    "必须使用简体中文回答。只输出简洁题解，不输出代码。"
+    "必须使用简体中文回答。不输出代码。说明要足够清楚，不要把关键推理压成一句口号。"
     "内容包含核心观察、算法步骤和复杂度；如果题面信息不足，明确说明不确定。"
-    "像在群里讨论题目一样写，先说关键观察，再解释怎么做、为什么对。"
+    "像在群里给同学讲题一样写。先用自然语言解释为什么会想到这个观察，再说按什么顺序做、各步解决什么问题，最后解释为什么得到答案以及复杂度。"
     "用短句把因果说清楚，不写‘综上所述’‘显而易见’或‘通过上述分析’等套话，不省略关键理由。"
 
 )
@@ -346,9 +350,9 @@ def _build_solution_brief_prompt(
             f"{tutorial_text[:16000]}"
         )
     return (
-        "请基于下面的算法题面给出清晰的简要题解。\n"
-        "要求：使用简体中文；不要输出代码；按核心观察、具体算法或构造、证明思路、复杂度分段；"
-        "讲清关键步骤，不堆实现细节。公式使用 $...$ 或 $$...$$。"
+        "请基于下面的算法题面写一份同学能顺着读懂的中文题解。不要为简短而跳过关键联系。\n"
+        "要求：使用简体中文；不要输出代码；按怎么想到、具体怎么做、为什么成立、复杂度分段；"
+        "讲清关键步骤的目的、变量和公式含义，不堆无关实现细节，不用显然/易知代替解释。需要时给一个小例子帮助理解，但不要凑例子。公式使用 $...$ 或 $$...$$，公式前后说明它表示什么。"
         "修复参考原文中不合法的 LaTeX 格式，保持数学含义。"
         "如果提供了官方或洛谷社区题解，先核对是否匹配本题再总结。若参考中有配图，"
         "可在对应段落保留原始 Markdown 图片引用，不要编造或修改图片地址。\n\n"

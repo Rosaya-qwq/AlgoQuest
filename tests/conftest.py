@@ -9,6 +9,7 @@ def isolate_user_profiles(monkeypatch,tmp_path):
     # Offline tests must never consume the real subscription or contact Codex.
     monkeypatch.setenv("GPT_ENABLED","false")
     monkeypatch.setenv('AI_PROXY_AUTOSTART','false')
+    monkeypatch.setenv('CONTEST_FLASH_FIRST_ENABLED','false')
     monkeypatch.setattr(user_names,"PROFILE_DB_PATH",tmp_path/"names.sqlite3")
     monkeypatch.setattr(contest_store,"CONTEST_DB_PATH",tmp_path/"contests.sqlite3")
     monkeypatch.setattr(contest_booklet,"BOOKLET_DIR",tmp_path/"booklets")

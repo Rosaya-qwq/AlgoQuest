@@ -174,7 +174,7 @@ def test_gpt_only_configuration_reaches_translation_and_solution_router(monkeypa
     assert route.call_args.kwargs["kind"] == "solution"
 
 
-def test_gpt_only_judging_preserves_contest_policy(monkeypatch):
+def test_gpt_only_practice_judging_still_uses_subscription(monkeypatch):
     from bot.services import submission
     monkeypatch.setenv("GPT_ENABLED", "true")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
@@ -185,10 +185,10 @@ def test_gpt_only_judging_preserves_contest_policy(monkeypatch):
     monkeypatch.setattr(ai, "route_completion", route)
     problem = SimpleNamespace(source="cf",key="fixture",tags=[],tutorial_url="",difficulty="easy")
     review = asyncio.run(submission.review_submission(problem=problem,problem_statement="statement",
-        user_solution="solution",profile="contest"))
+        user_solution="solution",profile="practice"))
     assert review.accepted
     assert route.call_args.kwargs["kind"] == "judge" and route.call_args.kwargs["json_output"]
-    assert submission._CONTEST_REVIEW_POLICY in route.call_args.kwargs["system"]
+    assert submission._CONTEST_REVIEW_POLICY not in route.call_args.kwargs["system"]
 
 
 def test_unrated_assessment_uses_same_subscription_route(monkeypatch):
@@ -245,17 +245,45 @@ def test_missing_bot_login_never_launches_codex_or_consumes_quota(monkeypatch,tm
     spawn.assert_not_awaited()
 
 
-def test_gpt_judge_keeps_new_contest_threshold_and_updates_live_queue(gpt,monkeypatch):
+def test_gpt_practice_judge_keeps_threshold_and_updates_live_queue(gpt,monkeypatch):
     from bot.services import submission,tutorials,judge_queue
     monkeypatch.setenv('DEEPSEEK_API_KEY','')
     monkeypatch.setattr(tutorials,'problem_reference',AsyncMock(return_value=SimpleNamespace(content='',url='')))
-    monkeypatch.setattr(gpt,'output',json.dumps({'verdict':'ACCEPTED','score':0.35,'confidence':0.35,'checks':{'key_observation':'PASS','implementation_path':'PASS'}}))
+    monkeypatch.setattr(gpt,'output',json.dumps({'verdict':'ACCEPTED','score':0.4,'confidence':0.4,'checks':{'key_observation':'PASS','implementation_path':'PASS'}}))
     monkeypatch.setattr(judge_queue,'_entries',{})
-    token=judge_queue.enter('bot','10001','C000001 A')
+    token=judge_queue.enter('bot','10001','codeforces easy')
     problem=SimpleNamespace(source='cf',key='fixture',tags=[],tutorial_url='',difficulty='easy')
     async def run():
         with judge_queue.bind(token):
-            result=await submission.review_submission(problem=problem,problem_statement='statement',user_solution='observation and path',profile='contest')
+            result=await submission.review_submission(problem=problem,problem_statement='statement',user_solution='observation and path',profile='practice')
         assert result.accepted and judge_queue.snapshot('bot')[0].state=='判题中'
     asyncio.run(run())
     judge_queue.leave(token)
+
+
+@pytest.mark.parametrize('kind,profile,expected_model,expected_effort',[
+    ('translation','practice','gpt-6.1-sol','medium'),
+    ('solution','practice','gpt-6.1-sol','high'),
+    ('difficulty','practice','gpt-6.1-sol','medium'),
+    ('judge','practice','gpt-6.1-sol','high'),
+    ('judge','contest','gpt-6.1-terra','medium'),
+])
+def test_task_specific_61_model_and_reasoning_reaches_codex(gpt,monkeypatch,kind,profile,expected_model,expected_effort):
+    monkeypatch.setenv('GPT_MODEL','gpt-6.1-sol')
+    monkeypatch.setenv('GPT_CONTEST_MODEL','gpt-6.1-terra')
+    monkeypatch.setenv('GPT_REASONING_EFFORT','medium')
+    monkeypatch.setenv('GPT_JUDGE_REASONING_EFFORT','high')
+    monkeypatch.setenv('GPT_SOLUTION_REASONING_EFFORT','high')
+    monkeypatch.setenv('GPT_CONTEST_REASONING_EFFORT','medium')
+    fallback=AsyncMock(side_effect=AssertionError('Should use available subscription'))
+    assert asyncio.run(ai.route_completion(kind=kind,profile=profile,system='policy',prompt='content',fallback=fallback))=='GPT answer'
+    assert gpt.calls[0]['model']==expected_model and gpt.calls[0]['effort']==expected_effort
+    assert ai.model_for_task(kind,profile)==expected_model
+
+
+def test_default_model_is_sol_for_all_tasks(monkeypatch):
+    monkeypatch.delenv('GPT_MODEL',raising=False)
+    monkeypatch.delenv('GPT_CONTEST_MODEL',raising=False)
+    for kind in ['judge','solution','translation','difficulty']:
+        for profile in ['practice','contest']:
+            assert ai.model_for_task(kind,profile)=='gpt-6.1-sol'

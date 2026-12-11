@@ -918,3 +918,18 @@ def test_review_passes_profile_to_prompt_and_parser_without_proof_or_samples(mon
     assert not {'proof_check','sample_simulation','extra_tests'} & body['output_schema'].keys()
     assert body['review_policy']['required']==['关键观察','一条正确实现路径']
     assert body['review_policy']['optional']==['复杂度量级']
+
+
+def test_contest_deepseek_fallback_stays_flash_and_keeps_contest_prompt(monkeypatch):
+    requests=[]
+    def respond(request):
+        payload=json.loads(request.content);requests.append(payload)
+        return httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':{'content':json.dumps(_passing_review_payload())}}]})
+    client=httpx.AsyncClient
+    monkeypatch.setattr(submission.httpx,'AsyncClient',lambda **kwargs:client(transport=httpx.MockTransport(respond),**kwargs))
+    monkeypatch.setenv('DEEPSEEK_API_KEY','test-only')
+    monkeypatch.setenv('DEEPSEEK_MODEL','deepseek-pro')
+    monkeypatch.setenv('DEEPSEEK_BASE_URL','https://api.deepseek.com')
+    asyncio.run(submission._deepseek_chat_for_submission('outline',profile='contest'))
+    assert requests[0]['model']=='deepseek-flash'
+    assert submission._CONTEST_REVIEW_POLICY in requests[0]['messages'][0]['content']

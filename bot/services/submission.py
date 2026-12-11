@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import asyncio
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -29,6 +31,7 @@ SUBMISSION_DIR = runtime_data_dir() / "submissions"
 USER_STATS_PATH = SUBMISSION_DIR / "users.json"
 
 DEFAULT_SUBMISSION_MODEL = DEFAULT_MODEL
+CONTEST_SUBMISSION_MODEL = 'deepseek-flash'
 MAX_REVIEW_STATEMENT_CHARS = 24000
 MAX_REVIEW_TUTORIAL_CHARS = 24000
 MAX_REVIEW_SUBMISSION_CHARS = 48000
@@ -90,20 +93,59 @@ async def review_submission(
     from bot.services.tutorials import problem_reference
 
     reference = await problem_reference(problem, tutorial_text=tutorial_text, tutorial_url=tutorial_url)
+    prompt = _build_review_prompt(
+        problem,
+        problem_statement,
+        user_solution,
+        tutorial_text=reference.content,
+        tutorial_url=reference.url,
+        profile=profile,
+    )
+    if profile=='contest' and _config('CONTEST_FLASH_FIRST_ENABLED','true').strip().lower() in {'1','true','yes','on'}:
+        return await _review_contest_in_two_stages(prompt,difficulty_key or problem.difficulty)
     content = await _chat_for_submission(
-        _build_review_prompt(
-            problem,
-            problem_statement,
-            user_solution,
-            tutorial_text=reference.content,
-            tutorial_url=reference.url,
-            profile=profile,
-        ),
+        prompt,
         difficulty_key=difficulty_key or problem.difficulty,
         profile=profile,
     )
     payload = _extract_json_object(content)
     return _parse_review_payload(payload,profile=profile)
+
+
+def _contest_number(key: str,default: float,low: float,high: float) -> float:
+    try:
+        value=float(_config(key,str(default)))
+        return min(high,max(low,value)) if math.isfinite(value) else default
+    except ValueError:return default
+
+
+async def _review_contest_in_two_stages(prompt: str,difficulty_key: str) -> SubmissionReview:
+    floors=(_contest_number('CONTEST_FLASH_MIN_SCORE',.4,0,1),_contest_number('CONTEST_FLASH_MIN_CONFIDENCE',.4,0,1))
+    flash_review=None
+    flash_content=''
+    try:
+        fast_payload=json.loads(prompt)
+        fast_payload['review_policy'].update(min_score=floors[0],min_confidence=floors[1])
+        flash_content=await asyncio.wait_for(_deepseek_chat_for_submission(json.dumps(fast_payload,ensure_ascii=False),
+            difficulty_key=difficulty_key,profile='contest'),timeout=_contest_number('CONTEST_FLASH_TIMEOUT_SECONDS',30,1,120))
+        flash_review=_parse_review_payload(_extract_json_object(flash_content),profile='contest',thresholds=floors)
+        if flash_review.accepted:return flash_review
+    except asyncio.CancelledError:raise
+    except Exception as exc:
+        logger.warning(f'Contest Flash first stage unavailable ({type(exc).__name__}); requesting GPT review')
+    from bot.services.judge_queue import mark_current
+    mark_current('等待GPT复核')
+    reused=False
+    async def reuse_flash():
+        nonlocal reused
+        reused=True
+        if flash_review is None:raise RuntimeError('比赛判题暂不可用。')
+        return flash_content
+    # This prompt contains the original submission/reference only, not Flash's
+    # judgement. A second model must verify independently, without anchoring.
+    content=await _chat_for_submission(prompt,difficulty_key=difficulty_key,profile='contest',fallback=reuse_flash)
+    if reused:return flash_review
+    return _parse_review_payload(_extract_json_object(content),profile='contest')
 
 
 def record_submission_result(
@@ -273,18 +315,18 @@ def problem_snapshot_key(difficulty_key: str, problem: RenderedProblem, source: 
     )
 
 
-async def _chat_for_submission(prompt: str, *, difficulty_key: str = "", profile: str = "practice") -> str:
+async def _chat_for_submission(prompt: str, *, difficulty_key: str = "", profile: str = "practice", fallback=None) -> str:
     from bot.services.ai_router import route_completion
     return await route_completion(kind='judge',system=_SUBMISSION_SYSTEM_PROMPT+
-        (_CONTEST_REVIEW_POLICY if profile=='contest' else ''),prompt=prompt,json_output=True,
-        fallback=lambda:_deepseek_chat_for_submission(prompt,difficulty_key=difficulty_key,profile=profile))
+        (_CONTEST_REVIEW_POLICY if profile=='contest' else ''),prompt=prompt,json_output=True,profile=profile,
+        fallback=fallback or (lambda:_deepseek_chat_for_submission(prompt,difficulty_key=difficulty_key,profile=profile)))
 
 async def _deepseek_chat_for_submission(prompt: str, *, difficulty_key: str = "", profile: str = "practice") -> str:
     api_key = _config("DEEPSEEK_API_KEY")
     if not api_key:
         raise RuntimeError("未配置 DEEPSEEK_API_KEY。")
     base_url = deepseek_base_url()
-    model = deepseek_model_for("judge", difficulty_key, DEFAULT_SUBMISSION_MODEL)
+    model = CONTEST_SUBMISSION_MODEL if profile=='contest' else deepseek_model_for("judge", difficulty_key, DEFAULT_SUBMISSION_MODEL)
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -474,8 +516,8 @@ def _find_json_object_text(content: str) -> str | None:
     return None
 
 
-def _parse_review_payload(payload: dict[str, Any], *, profile: str = "practice") -> SubmissionReview:
-    score_floor,confidence_floor=REVIEW_THRESHOLDS[profile]
+def _parse_review_payload(payload: dict[str, Any], *, profile: str = "practice", thresholds: tuple[float,float]|None=None) -> SubmissionReview:
+    score_floor,confidence_floor=thresholds if thresholds is not None else REVIEW_THRESHOLDS[profile]
     verdict = str(payload.get("verdict", "UNCERTAIN")).upper()
     if verdict not in {"ACCEPTED", "WRONG_ANSWER", "INCOMPLETE", "UNCERTAIN"}:
         verdict = "UNCERTAIN"

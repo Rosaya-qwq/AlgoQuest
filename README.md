@@ -119,12 +119,20 @@ ALGOQUEST_IMAGE_CACHE_MAX_MB=256
 
 详细操作见 [GPT订阅登录、试用、登出和换号](docs/GPT_LOGIN.md)。
 
-翻译、练习与比赛判题、题解和无原站分数题目的估值共用 `ai_router`。`GPT_ENABLED=true` 时，通过官方 Codex app-server 使用 ChatGPT 订阅；5小时/周额度窗口中剩余较少的一个至少达到 `GPT_MIN_REMAINING_PERCENT`（默认10%）才发起请求。未登录、额度不足/未知、网络超时或返回格式错误时回退 DeepSeek。只看订阅窗口，不以额外付费 credits 绕过保留额度。判题仍使用最新的口胡标准与练习0.4/比赛0.3门槛。
+翻译、练习判题、题解和无原站分数题目的估值共用 `ai_router`，默认GPT均为6.1 Sol；翻译/估值用medium，日常判题/题解用high。比赛使用两级判题：先用DeepSeek Flash，score与confidence均达到0.4、核心检查无明确FAIL时直接通过；其余请求再由Sol high独立复核，复核不读取Flash结论。Flash第一阶段默认最多30秒。`GPT_ENABLED=true` 时，通过官方 Codex app-server 使用 ChatGPT 订阅；5小时/周额度窗口中剩余较少的一个至少达到 `GPT_MIN_REMAINING_PERCENT`（默认10%）才发起请求。未登录、额度不足/未知、网络超时或返回格式错误时回退 DeepSeek。只看订阅窗口，不以额外付费 credits 绕过保留额度。判题仍使用最新的口胡标准与练习0.4/比赛0.3门槛。
 
 ```env
 GPT_ENABLED=true
-GPT_MODEL=gpt-6.2-astra
+GPT_MODEL=gpt-6.1-sol
 GPT_REASONING_EFFORT=medium
+GPT_JUDGE_REASONING_EFFORT=high
+GPT_SOLUTION_REASONING_EFFORT=high
+GPT_CONTEST_MODEL=gpt-6.1-sol
+GPT_CONTEST_REASONING_EFFORT=high
+CONTEST_FLASH_FIRST_ENABLED=true
+CONTEST_FLASH_MIN_SCORE=0.4
+CONTEST_FLASH_MIN_CONFIDENCE=0.4
+CONTEST_FLASH_TIMEOUT_SECONDS=30
 GPT_MIN_REMAINING_PERCENT=10
 GPT_QUOTA_LIMIT_ID=codex
 GPT_QUOTA_TIMEOUT_SECONDS=15
@@ -1776,3 +1784,5 @@ journalctl -u snowluma -f
 - NoneBot OneBot 适配器文档：https://onebot.adapters.nonebot.dev/
 - SnowLuma 文档与 Releases：https://github.com/SnowLuma/SnowLuma
 - AtCoder Problems API：https://github.com/kenkoooo/AtCoderProblems/blob/master/doc/api.md
+
+比赛分流可用 `CONTEST_FLASH_FIRST_ENABLED=false` 关闭，恢复直接GPT优先。GPT不可用时复用已经得到的Flash结果，不再请求Flash；第一阶段0.4门槛不会因回退被重新按0.3解释。新翻译强调自然中文和准确说明变量/指代/操作顺序，不改题意或加入解法提示；新题解解释每步目的、公式含义与关键联系，保留参考配图。已有题目与正文缓存不因调整模型自动换题。

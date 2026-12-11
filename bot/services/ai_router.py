@@ -33,6 +33,19 @@ def model_used(default: str = "") -> str:
     return _MODEL_USED.get() or default
 
 
+def model_for_task(kind: str,profile: str='practice') -> str:
+    base=os.getenv('GPT_MODEL','').strip() or 'gpt-6.1-sol'
+    if kind=='judge' and profile=='contest':
+        return os.getenv('GPT_CONTEST_MODEL','').strip() or base
+    return base
+
+
+def effort_for_task(kind: str,profile: str='practice') -> str:
+    base=os.getenv('GPT_REASONING_EFFORT','medium').strip() or 'medium'
+    key='GPT_CONTEST_REASONING_EFFORT' if kind=='judge' and profile=='contest' else {'judge':'GPT_JUDGE_REASONING_EFFORT','solution':'GPT_SOLUTION_REASONING_EFFORT'}.get(kind)
+    return (os.getenv(key,'').strip() or base) if key else base
+
+
 def _number(key: str, default: float, lower: float, upper: float) -> float:
     try:
         value = float(os.getenv(key, str(default)))
@@ -291,10 +304,11 @@ async def subscription_quota() -> Quota:
 
 
 async def route_completion(*, kind: str, system: str, prompt: str,
-                           fallback: Callable[[], Awaitable[str]], json_output: bool = False) -> str:
+                           fallback: Callable[[], Awaitable[str]], json_output: bool = False,
+                           profile: str = 'practice') -> str:
     async def use_deepseek():
         result = await fallback()
-        _MODEL_USED.set(os.getenv("DEEPSEEK_MODEL", "").strip() or "deepseek-flash")
+        _MODEL_USED.set('deepseek-flash' if kind=='judge' and profile=='contest' else os.getenv("DEEPSEEK_MODEL", "").strip() or "deepseek-flash")
         return result
     if not gpt_enabled():
         return await use_deepseek()
@@ -312,10 +326,10 @@ async def route_completion(*, kind: str, system: str, prompt: str,
                                 mark_current('判题中')
                             result = await rpc.complete(
                                 system=system, prompt=prompt, json_output=json_output,
-                                model=os.getenv("GPT_MODEL", "gpt-6.2-astra").strip() or "gpt-6.2-astra",
-                                effort=os.getenv("GPT_REASONING_EFFORT", "medium").strip() or "medium",
+                                model=model_for_task(kind,profile),
+                                effort=effort_for_task(kind,profile),
                             )
-                            _MODEL_USED.set(os.getenv("GPT_MODEL", "gpt-6.2-astra").strip() or "gpt-6.2-astra")
+                            _MODEL_USED.set(model_for_task(kind,profile))
                             logger.info(f"AI route {kind}: GPT subscription")
                             return result
                         logger.info(f"AI route {kind}: DeepSeek ({quota.reason})")
