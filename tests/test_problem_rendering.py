@@ -757,7 +757,7 @@ def test_rendered_problem_is_complete_when_optional_ai_brief_failed(tmp_path: Pa
     )
 
 
-def test_rendered_problem_still_requires_statement_and_image(tmp_path: Path) -> None:
+def test_rendered_problem_requires_statement_but_not_derived_image(tmp_path: Path) -> None:
     missing_image = tmp_path / "missing.png"
     problem = problem_random.RenderedProblem(
         contest_id=1,
@@ -774,7 +774,7 @@ def test_rendered_problem_still_requires_statement_and_image(tmp_path: Path) -> 
         ai_brief="cached solution",
     )
 
-    assert not problem_random._is_complete_rendered_problem(problem)
+    assert problem_random._is_complete_rendered_problem(problem)
     missing_image.write_bytes(b"png")
     problem.statement_text = ""
     assert not problem_random._is_complete_rendered_problem(problem)

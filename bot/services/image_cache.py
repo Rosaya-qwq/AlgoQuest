@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import os
+import json
 from pathlib import Path
 import time
 from urllib.parse import unquote,urlparse
@@ -51,8 +52,33 @@ def touch_message(message):
         pass
 
 
+def protected_images() -> set[Path]:
+    """The active and buffered problem images outlive temporary result cards."""
+    data=runtime_data_dir()
+    protected=set()
+    for source in ('codeforces','atcoder'):
+        root=data/source
+        for state_path in (root/'states').glob('*.json'):
+            try:
+                state=json.loads(state_path.read_text(encoding='utf-8'))
+                for slot in ('cur_state','next_state'):
+                    raw=state.get(slot)
+                    if not isinstance(raw,dict): continue
+                    image_root=data/({'cf':'codeforces','at':'atcoder'}.get(raw.get('source'),source))/'rendered'
+                    for field in ('statement_image','samples_image'):
+                        if not raw.get(field): continue
+                        path=Path(raw[field])
+                        protected.add(path.resolve())
+                        # Cached metadata may have come from another machine.
+                        protected.add((image_root/path.parent.name/path.name).resolve())
+            except (OSError,ValueError,TypeError,AttributeError):
+                continue
+    return protected
+
+
 def cleanup(*,now: float|None=None) -> int:
     now=time.time() if now is None else now
+    protected=protected_images()
     files=[]
     for root,ttl in roots():
         if not root.is_dir() or root.is_symlink(): continue
@@ -69,6 +95,7 @@ def cleanup(*,now: float|None=None) -> int:
     maximum=_number('ALGOQUEST_IMAGE_CACHE_MAX_MB',256,1)*1024*1024
     removed=0
     for modified,path,size,ttl in sorted(files):
+        if path.resolve() in protected: continue
         # A recently generated/uploading image is never evicted for space.
         if now-modified<30 or (now-modified<ttl and total<=maximum): continue
         try:

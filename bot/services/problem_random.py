@@ -3586,10 +3586,10 @@ def _is_complete_rendered_problem(problem: RenderedProblem | None) -> bool:
         return False
     if not problem.statement_text.strip():
         return False
-    # A solution brief is optional metadata. Treating an empty/failed brief as
-    # an invalid render makes maintenance delete a valid problem and repeatedly
-    # call the AI API while rebuilding it.
-    return Path(problem.statement_image).exists()
+    # Images and optional solution briefs are derived caches. Their absence
+    # must never advance an unfinished current problem or the buffered next one.
+    # send_problem_image can regenerate the PNG from this saved statement.
+    return True
 
 
 def _cached_statement_path(raw: dict[str, Any]) -> Path | None:

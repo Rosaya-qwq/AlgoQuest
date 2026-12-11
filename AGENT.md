@@ -125,3 +125,5 @@
 - 正式命令集中commands.py，至少三字母无歧义前缀；current/ranklist/initialize/configuration/delete为完整用法。难度缩写chk/esy/med/hrd/imp，图中MED替换MID，旧ci/mid/单字母不用。self_events同步使用matches_command避免自身配置失效。/help三权限层，超管才显示queue与全局改分/建赛配置。
 - 比赛begin_submission与插件两层拒绝reply_id，新提交parent_id恒空；旧链仅供已存记录恢复。finalize_settled_contest调用submission.record_contest_passes，把AC按题源/难度加至users.json。contest_passes台账与计数同次原子保存，SQLite solved_imported最后确认；重试幂等，不能赛中加分或改比赛结果。Bot连接补入已结算历史AC。测试必须隔离USER_STATS_PATH。
 - image_cache每60s清理生成PNG（默认TTL300s）及参考图（1d），总上限256MiB且保留最近30s上传图；只删限定目录中的图片，不跟随符号链接，不碰source/、PDF、JSON正文或数据库。主程序API发送前touch图保护上传；get_current保留语义元数据，send_problem_image通过ensure_problem_image离线恢复过期PNG，不能因清图重新抓题/调用AI。维护不把缺少可重建PNG当成缺题。
+
+- 2026-12-11修复：图片过期不可被_is_complete_rendered_problem判成缺题。完整性仅看正文；image_cache固定保护各题源cur_state/next_state图片，TTL与容量均不能淘汰。参考test_image_expiration_never_replaces_active_or_buffered_problem，CF/AT重复清图+两类补题及意外PNG丢失均不得改题号或调用_build_random_problem。

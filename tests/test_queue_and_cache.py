@@ -145,3 +145,49 @@ def test_practice_queue_clears_when_model_call_is_cancelled(monkeypatch):
         with pytest.raises(asyncio.CancelledError): await task
         assert not judge_queue.snapshot('10000') and not mod._submit_queues['cf:medium']
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('source',['cf','at'])
+def test_image_expiration_never_replaces_active_or_buffered_problem(tmp_path,monkeypatch,source):
+    from bot.services import aq_rating
+    data=tmp_path/'data'
+    monkeypatch.setattr(image_cache,'runtime_data_dir',lambda:data)
+    monkeypatch.setenv('ALGOQUEST_IMAGE_CACHE_TTL_SECONDS','300')
+    monkeypatch.setenv('ALGOQUEST_IMAGE_CACHE_MAX_MB','1')
+    for key,path in [('STATE_DIR','codeforces/states'),('RENDERED_DIR','codeforces/rendered'),('ATCODER_STATE_DIR','atcoder/states'),('ATCODER_RENDERED_DIR','atcoder/rendered')]:
+        monkeypatch.setattr(problem_random,key,data/path)
+    monkeypatch.setattr(aq_rating,'get_problem_rating',lambda *args:1200)
+    monkeypatch.setattr(problem_random,'cached_source_rating',lambda *args:None)
+    values=[]
+    for i in [1,2]:
+        directory=problem_random._rendered_dir_for(source)/f'problem_{i}'
+        directory.mkdir(parents=True)
+        path=directory/'combined.png'
+        path.write_bytes(b'current-cache')
+        os.utime(path,(1,1))
+        values.append(problem_random.RenderedProblem(contest_id=i,index='A' if source=='cf' else f'abc001_{i}',
+            source=source,rating=1200,tags=[],original_name='cached',url='https://example.test/task',
+            difficulty='easy',statement_image=str(path),samples_image=str(path),generated_at='unchanged',
+            statement_text='original statement',statement_blocks=[{'type':'paragraph','text':'original statement'}]))
+    problem_random._save_state('easy',dict(zip(['cur_state','next_state'],map(problem_random.asdict,values))),source)
+    rank=data/'submissions/ranklist/old.png';rank.parent.mkdir(parents=True);rank.write_bytes(b'old-rank');os.utime(rank,(1,1))
+    build=AsyncMock(side_effect=AssertionError('Cache eviction must not pick a new problem'))
+    monkeypatch.setattr(problem_random,'_build_random_problem',build)
+    async def run():
+        for _ in range(3):
+            image_cache.cleanup()
+            current,upcoming,changed=await problem_random.ensure_difficulty_buffer('easy',source)
+            assert not changed
+            assert [current.key,upcoming.key]==[item.key for item in values]
+            assert [current.generated_at,upcoming.generated_at]==['unchanged','unchanged']
+            await problem_random._ensure_buffered_states('easy',set(),source)
+        assert all(Path(item.statement_image).is_file() for item in values)
+        assert not rank.exists()
+        # Even an external/manual loss of PNG must not advance either slot.
+        for item in values: Path(item.statement_image).unlink()
+        current,upcoming,changed=await problem_random.ensure_difficulty_buffer('easy',source)
+        assert not changed and [current.key,upcoming.key]==[item.key for item in values]
+        await problem_random._ensure_buffered_states('easy',set(),source)
+        assert all(Path(item.statement_image).parent.exists() for item in values)
+    asyncio.run(run())
+    build.assert_not_awaited()
