@@ -115,9 +115,47 @@ ALGOQUEST_IMAGE_CACHE_TTL_SECONDS=300
 ALGOQUEST_IMAGE_CACHE_MAX_MB=256
 ```
 
-## DeepSeek 接入
+## ChatGPT 订阅优先、DeepSeek 回退
 
-翻译、练习与比赛判题、题解生成和无原站分数题目的估值统一调用 DeepSeek API。填写本地 `.env` 中的 `DEEPSEEK_API_KEY`，模型由 `DEEPSEEK_MODEL` 控制；凭据不进入 Git。
+翻译、练习与比赛判题、题解和无原站分数题目的估值共用 `ai_router`。`GPT_ENABLED=true` 时，通过官方 Codex app-server 使用 ChatGPT 订阅；5小时/周额度窗口中剩余较少的一个至少达到 `GPT_MIN_REMAINING_PERCENT`（默认10%）才发起请求。未登录、额度不足/未知、网络超时或返回格式错误时回退 DeepSeek。只看订阅窗口，不以额外付费 credits 绕过保留额度。判题仍使用最新的口胡标准与练习0.4/比赛0.3门槛。
+
+```env
+GPT_ENABLED=true
+GPT_MODEL=gpt-6.2-sol
+GPT_REASONING_EFFORT=medium
+GPT_MIN_REMAINING_PERCENT=10
+GPT_QUOTA_LIMIT_ID=codex
+GPT_QUOTA_TIMEOUT_SECONDS=15
+GPT_TIMEOUT_SECONDS=180
+GPT_RETRY_COOLDOWN_SECONDS=60
+GPT_MAX_OUTPUT_CHARS=100000
+GPT_CODEX_COMMAND=
+GPT_CODEX_HOME=.private/codex
+GPT_HTTP_PROXY=
+```
+
+从项目根目录执行（Ubuntu/WSL）：
+
+```bash
+# 第一次没有Codex时安装；现有 .private/bin/codex 可以直接用
+.venv/bin/python -m scripts.ai_setup install-codex
+# 设备码登录：在浏览器打开终端给出的链接，输入一次性验证码
+.venv/bin/python -m scripts.ai_setup login
+.venv/bin/python -m scripts.ai_setup status
+.venv/bin/python -m scripts.ai_setup quota
+# 只发一次很短的GPT请求试用，会使用少量订阅额度
+.venv/bin/python -m scripts.ai_setup test
+# 登出Bot账号
+.venv/bin/python -m scripts.ai_setup logout
+# 登出后重新登录另一个账号
+.venv/bin/python -m scripts.ai_setup switch-account
+```
+
+设备码登录需在 ChatGPT 安全设置或工作区权限中启用；不可用时使用 `login --browser` 或 `switch-account --browser`。若浏览器自动选择旧账号，用无痕窗口打开登录链接并登录目标账号。远程服务器使用设备码方式，在自己电脑的浏览器完成授权；同样从服务器项目目录执行上述命令。
+
+`.private/codex` 是Bot独立登录目录，以上命令不会退出你当前普通Codex终端的账号；单个请求使用临时、无工具线程，不读取项目或QQ历史。`quota` 只查额度，不发模型请求。登录/换号后后续请求读取新的账号，可能需等待最多一个回退冷却周期；修改 `.env` 后需重启Bot。
+
+代理可选，仅 `GPT_HTTP_PROXY` 作用于Codex，不修改DeepSeek、抓题或系统代理。账号、代理节点、`.private/`、`.env` 都不进Git，普通同步也不上传 `.private/`。服务器必须单独安装Codex并登录，不能直接使用本机 `127.0.0.1` 的代理地址。参考[官方登录说明](https://learn.chatgpt.com/docs/auth)与[官方app-server文档](https://learn.chatgpt.com/docs/app-server)。
 
 ## DeepSeek AI 评审 / 中文翻译 / LaTeX 公式渲染 启用说明
 
@@ -126,7 +164,7 @@ ALGOQUEST_IMAGE_CACHE_MAX_MB=256
 
 ### DeepSeek 提交评审
 
-`/submit` 直接使用 DeepSeek，必须配置 `DEEPSEEK_API_KEY`。题面 AI 只做中文翻译，不再做场景混淆。
+`/submit` 使用统一AI路由；`DEEPSEEK_API_KEY` 用作回退，未启用或未登录GPT时需要配置。题面 AI 只做中文翻译，不再做场景混淆。
 
 ```env
 DEEPSEEK_API_KEY=你的API Key

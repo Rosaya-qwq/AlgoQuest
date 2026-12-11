@@ -50,11 +50,13 @@
 - rank:self为大头像、用户名、AQ分数、名次、总通过数及五档数量的信息卡；rating_colors.py按AQ五档为分数着色。user_names.py只使用QQ用户名（get_stranger_info.nickname / sender.nickname），不使用群名片；10min缓存保存于data/users/names.sqlite3。提交时同步记录事件用户名，不为查名字阻塞收件/判题顺序。
 - 测试test_rating.py、test_contest_v2.py与完整pytest；scripts.simulate_rating跑20人、2/20/200人和100场离线模拟，不能写真实玩家数据或调用真实QQ/AI。
 
-### DeepSeek 接入与私有目录
+### AI订阅路由与私有目录（2026-12-11恢复）
 
-- 用户已要求删除GPT接入：翻译、练习/比赛判题、题解与无分题估值直接调用DeepSeek；无额度查询、订阅路由、Codex子进程或专用代理程序。原ai_router.py、scripts/ai_setup.py和对应测试已删除，.env与示例移除GPT_/AI_PROXY_字段。
-- .env、data、.private、.sync_vlab始终不进Git。原独立账号文件不读取、不上传；.private/backups保留用户要求下载的data归档，不得因清理旧集成删除归档或个人Codex环境。本地同步工具移除--private参数，始终排除.private，平台凭据仍在Windows账户加密库。
-- 修改AI判题/题解后跑tests/test_submission.py、tests/test_tutorials.py、tests/test_solutions.py，均使用mock，不向真实联系人发送测试消息。
+- 用户已要求恢复GPT订阅接入：ai_router.py通过官方Codex app-server把翻译、练习/比赛判题、题解与无分题估值统一路由。GPT_ENABLED、模型/思考强度、额度阈值/超时和GPT_HTTP_PROXY可配置；额度默认保留10%，不足/未知/未登录/错误回退DeepSeek。两种模型使用同一份最新口胡prompt和profile阈值，不能还原成旧证明验收。
+- Codex账号在.private/codex，启动强制ChatGPT认证与file存储，子进程剥离API Key，不使用API账单或额外credits绕过额度。每次独立临时无工具线程，禁止项目读取/命令/联网工具；未知工具事件拒绝并回退。原始错误/认证内容不可写日志。
+- scripts.ai_setup支持install-codex/login/logout/switch-account/status/quota/test，默认设备码，--browser回调登录。status只读本地状态，quota只查额度，test才发一次短请求。不能自动登出用户当前CLI账号，也不要把真实推理当作自动测试；tests/conftest默认GPT_ENABLED=false，GPT测试使用MockRPC。
+- .env、data、.private、.sync_vlab始终不进Git；代理节点和账号不上传服务器，普通同步始终排除.private。旧本地代理仅可在本地使用，未恢复代理节点管理/上传功能。服务器从官方源独立安装Codex，并由用户在服务器目录单独登录。保留.private/backups用户归档。
+- 相关测试tests/test_ai_router.py、test_ai_setup.py、test_submission.py、test_tutorials.py、test_solutions.py覆盖路由/额度/取消/隐私边界与口胡新阈值；不向真实QQ发测试消息。
 
 ### AQ 与建赛（当前阶段）
 

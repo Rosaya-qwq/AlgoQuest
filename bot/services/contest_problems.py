@@ -57,7 +57,8 @@ async def assess_reference(ref: ProblemRef) -> int:
         return known
     from bot.services.deepseek import _config, deepseek_api_lock, deepseek_base_url, deepseek_model_for
 
-    if not _config("DEEPSEEK_API_KEY").strip():
+    from bot.services.ai_router import ai_available,route_completion
+    if not ai_available():
         raise ContestError("这题没有原站难度，需要配置 AI 后才能给无分题独立估值。")
     async with httpx.AsyncClient(
         timeout=problems.HTTP_TIMEOUT_SECONDS, follow_redirects=True,
@@ -92,7 +93,7 @@ async def assess_reference(ref: ProblemRef) -> int:
                 if choice.get("finish_reason")=="length":
                     raise ContestError("AQ难度评估没有完整返回，稍后再试一下。")
                 return choice["message"]["content"]
-    content=await fallback()
+    content=await route_completion(kind="difficulty",system="根据题目内容估计AQ难度，只返回rating与reason组成的JSON对象。",prompt=prompt,json_output=True,fallback=fallback)
     payload=json.loads(content)
     return save_assessment(ref.source,ref.key,payload.get("rating"),str(payload.get("reason","")))
 

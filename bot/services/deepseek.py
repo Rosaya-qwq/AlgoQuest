@@ -112,8 +112,9 @@ def is_obfuscation_enabled() -> bool:
 
 
 def is_configured() -> bool:
-    """Return whether DeepSeek API credentials are configured."""
-    return bool(_config(DEEPSEEK_API_KEY).strip())
+    """Return whether either AI provider is enabled/configured."""
+    from bot.services.ai_router import ai_available
+    return ai_available()
 
 
 class DeepSeekClient:
@@ -128,7 +129,7 @@ class DeepSeekClient:
 
     @property
     def enabled(self) -> bool:
-        return self._enabled and bool(self._api_key)
+        return self._enabled and is_configured()
 
     async def translate_statement(self, blocks: list[dict[str, str]]) -> list[dict[str, str]]:
         """Translate problem statement blocks into Simplified Chinese.
@@ -168,7 +169,11 @@ class DeepSeekClient:
             return ""
 
     async def _chat(self, prompt: str) -> str:
-        return await self._deepseek_chat(prompt)
+        from bot.services.ai_router import route_completion,model_used
+        content=await route_completion(kind='translation',system=_SYSTEM_PROMPT,prompt=prompt,
+            fallback=lambda:self._deepseek_chat(prompt))
+        self.model_used=model_used(self._model)
+        return content
 
     async def _deepseek_chat(self, prompt: str) -> str:
         if not self._api_key:
@@ -199,6 +204,17 @@ class DeepSeekClient:
 
 
 async def generate_solution_brief(
+    problem_info: dict[str, Any], problem_statement: str, tutorial_text: str = "",
+    tutorial_url: str = "", difficulty_key: str = "",
+) -> str:
+    from bot.services.ai_router import route_completion
+    prompt=_build_solution_brief_prompt(problem_info,problem_statement,
+        tutorial_text=tutorial_text,tutorial_url=tutorial_url)
+    return await route_completion(kind='solution',system=_SOLUTION_BRIEF_SYSTEM_PROMPT,prompt=prompt,
+        fallback=lambda:_deepseek_solution_brief(problem_info,problem_statement,tutorial_text,tutorial_url,difficulty_key))
+
+
+async def _deepseek_solution_brief(
     problem_info: dict[str, Any],
     problem_statement: str,
     tutorial_text: str = "",
