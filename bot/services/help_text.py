@@ -48,7 +48,7 @@ def group_help_text(config: GroupConfig, *, private: bool=False) -> str:
         ])
     if config.mines_enabled and not private:
         lines.extend(['/mines（/min） - 查看群棋盘，空闲时随机开局，可指定 QM、5x5 或题号',
-                      '/mines D 3 . 报安全，/mines 4 C * 报雷，/mines help 查看玩法',
+                      '/mines 2B. C4* - 可混报安全格（.）和雷（*），/mines help 查看玩法',
                       '/mines rank（/min ran） - 查看本群完成榜，超管看跨群总榜'])
     if config.emoji_enabled:
         lines.extend(['/emoji <表情或ID> - 给消息贴 QQ 表情','/emoji <名称> - 引用一张图片，改预览名字后重发'])

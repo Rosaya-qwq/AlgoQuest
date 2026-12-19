@@ -8,7 +8,7 @@ from bot.services.mines_render import draw_board
 
 
 def verify():
-    sizes = examples = completed = 0
+    sizes = examples = completed = automatic = 0
     with closing(sqlite3.connect((ASSETS / "bank.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
         records = db.execute(
             """SELECT rule,size,pid,mines,tokens,colored FROM puzzles
@@ -39,12 +39,15 @@ def verify():
                 while not result.board.complete:
                     hint = judge(p, state, "hint")
                     assert hint.status in {"safe", "mine"} and state[hint.target] == "."
-                    result = judge(p, state, hint.status, (hint.target,))
-                    assert result.status == "accepted" and result.progress != state
+                    claimed = "f" if hint.status == "mine" else "o"
+                    result = judge(p, state, "batch", claims={hint.target: claimed})
+                    assert result.status == "accepted" and result.progress[hint.target] == claimed
+                    automatic += state.count(".") - result.progress.count(".") - 1
                     state = result.progress
+                assert "." not in state and state.count("f") == p.mines
                 completed += 1
             print(f"[mines] {p.rule} {p.size}x{p.size} {p.pid} ok", flush=True)
-    print(f"boards={sizes} counterexamples={examples} solved={completed}")
+    print(f"boards={sizes} counterexamples={examples} solved={completed} automatic={automatic}")
     assert (sizes, examples, completed) == (716, 358, 179)
 
 

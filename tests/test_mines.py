@@ -342,3 +342,89 @@ def test_record_label_and_visible_rules():
     for pair in ("MX", "NX", "MN", "LM"):
         board = mines_render.Board("#'", 5, 1234, 10, True, ("1:" + pair,) + (".",) * 24)
         assert mines_render.visible_rules(board) == ["#'", pair]
+
+
+@pytest.mark.parametrize("cmd", ["2B. C4*", "B 2 . 4 c *", "２Ｂ．，Ｃ４＊", "2B.C4*", "C4* B2."])
+def test_mixed_submission_cascades_and_caches_once(local, tmp_path, cmd):
+    mines.play("42", "8", "V 8x8 10071", "11")
+    reply = mines.play("42", "8", cmd, "12")
+    assert reply.accepted and "翻开 1 格，标雷 1 格" in reply.message
+    assert "自动翻开 2 格，自动标雷 7 格" in reply.message
+    with mines._games() as db:
+        (state,) = db.execute("SELECT progress FROM games").fetchone()
+        assert state == "ffo.....oof.....oof.....off.....ff..........o......o.....o...o.."
+        assert db.execute("SELECT uid FROM contributors").fetchall() == [("12",)]
+    assert mines.play("42", "8", "", "15").image == reply.image
+    assert len(list(tmp_path.rglob("*.png"))) == 1
+    with pytest.raises(mines.InvalidMove, match="A1"):
+        mines.play("42", "8", "A1*", "13")
+    assert mines.ranking("42", "8") == [(1, "12", 0)]
+
+
+@pytest.mark.parametrize(
+    "cmd,detail",
+    [
+        ("D3. A1* E3.", "第 2 格 A1 无法确定为雷"),
+        ("C4* 1A. B1*", "第 2 格 A1 无法确定为安全"),
+        ("D3 E3 . C4 C5 * C3.", "第 5 格 C3 无法确定为安全"),
+        ("A1* D3.", "第 1 格 A1 无法确定为雷"),
+    ],
+)
+def test_first_unprovable_claim_is_identified_without_updating(local, cmd, detail):
+    original = mines.play("42", "7", "V 5x5 9262", "21").image
+    reply = mines.play("42", "7", cmd, "22")
+    assert detail in reply.message and not reply.accepted
+    assert reply.summary == "扫雷反例" and reply.image != original
+    assert mines.play("42", "7", "", "21").image == original
+    assert not mines.ranking("42", None)
+
+
+@pytest.mark.parametrize("cmd", ["B2. 2B*", "D3 E3*.", "B2. C4", "B2*C4*B2*", "D3 . *", "D3. 1F*"])
+def test_reject_bad_mixed_submission(local, cmd):
+    original = mines.play("42", "7", "V 5x5 9262", "21").image
+    with pytest.raises(mines.InvalidMove):
+        mines.play("42", "7", cmd, "22")
+    assert mines.play("42", "7", "", "21").image == original
+
+
+def test_cascade_stops_at_nontrivial_step_and_awards_once(local, tmp_path):
+    def play(text, uid):
+        return mines.play("42", "7", text, uid)
+
+    play("V 5x5 9262", "21")
+    for cmd in ["D3 E3 . C4 C5 *", "C3.", "D4.", "C2."]:
+        reply = play(cmd, "22")
+        assert reply.accepted and "通关" not in reply.message
+    reply = play("4B.", "23")
+    assert "自动翻开" in reply.message and "通关！2 人" in reply.message
+    assert not mines.active_records("42") and not list(tmp_path.rglob("*.png"))
+    assert not play("4B.", "24").accepted
+    assert mines.ranking("42", None) == [(1, "22", 1), (1, "23", 1)]
+
+
+@pytest.mark.parametrize(
+    "tokens,claims",
+    [
+        # Unnumbered safe cells cannot propagate an ordinary clue to the other edge.
+        ("OfQQQ" + "QQQQQ" + "q" * 15, {1: "f"}),
+        ("OoQQQ" + "QQQQQ" + "f" * 15, {1: "o"}),
+    ],
+)
+def test_global_count_opens_or_flags_every_remaining_cell(local, tokens, claims):
+    puzzle = mines.Puzzle("V", 5, 0, tokens.count("f"), tokens, False)
+    result = mines.judge(puzzle, puzzle.initial, "batch", claims=claims)
+    assert result.status == "accepted" and result.board.complete
+    assert result.progress == "".join("f" if c == "f" else "o" for c in tokens)
+
+
+def test_weighted_clue_and_ambiguous_zero(local):
+    # At A1 the grey mine B1 accounts for both units. N=0 at E5
+    # can still see a balanced pair of mines, so it must not blanket-open.
+    tokens = "Mfqqq" + "Qqqqq" + "qqqqq" + "qqqff" + "qqqqN"
+    p = mines.Puzzle("#", 5, 0, 3, tokens, True)
+    result = mines.judge(p, p.initial, "batch", claims={1: "f"})
+    # B2 is black, so it cannot by itself account for the two units at A1.
+    assert result.status == "accepted" and result.board.cells[0] == "2:M"
+    assert result.progress[6] == "o"
+    assert result.board.cells[24] == "0:N"
+    assert all(result.progress[i] == "." for i in [18, 19, 23])

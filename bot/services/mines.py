@@ -27,6 +27,9 @@ HELP = """群扫雷 · /mines 简写 /min
 /mines QM 8x8 9314  指定规则、尺寸和题号
 /mines D 3 .  报安全格，也可写 3 D .
 /mines 4 C *  报雷，也可写 C 4 *
+/mines 2B. C4*  混报安全格和雷，也可写 D3 E3 . C4 *
+整批通过后，单条线索的剩余格全安全或全是雷时自动处理，连锁到没有新变化。
+剩余雷数为 0 或等于未知格数时自动完成全盘。
 列 A–H，行 1–8，坐标可连写。? 表示无数字的安全格。
 /mines hint（hin）高亮一格，/mines rules（rul）规则表
 /mines reset（res）重置本题，/mines giveup（giv）结束本局
@@ -128,8 +131,24 @@ def select_puzzle(rule: str | None = None, size: int | None = None, pid: int | N
     raise InvalidMove("题库中没有匹配的题，请检查规则、边长和题号。")
 
 
-def judge(p: Puzzle, progress: str, action: str, indices: tuple[int, ...] = ()) -> Result:
-    request = " ".join(map(str, (p.rule, p.size, p.mines, p.tokens, progress, action, *indices)))
+def judge(
+    p: Puzzle,
+    progress: str,
+    action: str,
+    indices: tuple[int, ...] = (),
+    *,
+    claims: dict[int, str] | None = None,
+) -> Result:
+    if action == "batch":
+        if not claims or indices or any(v not in {"o", "f"} for v in claims.values()):
+            raise ValueError("Invalid mines batch")
+        args = tuple(f"{value}{i}" for i, value in claims.items())
+    else:
+        if claims is not None:
+            raise ValueError("Unexpected claims")
+        claims = {i: "f" if action == "mine" else "o" for i in indices}
+        args = indices
+    request = " ".join(map(str, (p.rule, p.size, p.mines, p.tokens, progress, action, *args)))
     # Only the hint path needs scores. Claims are checked by pure feasibility.
     if action == "hint":
         with _bank() as db:
@@ -152,17 +171,24 @@ def judge(p: Puzzle, progress: str, action: str, indices: tuple[int, ...] = ()) 
     if status not in outcomes.get(action, {"accepted", "counterexample"}):
         raise RuntimeError("Unexpected mines verdict")
     if status == "accepted":
-        for i in indices:
-            expected[i] = "f" if action == "mine" else "o"
-    if len(cells) != p.size**2 or state != "".join(expected):
+        for i, kind in claims.items():
+            expected[i] = kind
+    if len(cells) != p.size**2 or len(state) != len(expected) or set(state) - set("of."):
         raise RuntimeError("Invalid mines progress")
+    for i, (wanted, actual, cell) in enumerate(zip(expected, state, cells)):
+        if actual != wanted and not (action == "batch" and status == "accepted" and wanted == "."):
+            raise RuntimeError("Unexpected change to mines progress")
+        if (cell if cell in {".", "f"} else "o") != actual:
+            raise RuntimeError("Mismatched clue state")
+        if actual != "." and (actual == "f") != (p.tokens[i] == "f"):
+            raise RuntimeError("Mines progress disagrees with verified layout")
     if status == "counterexample":
         if (
-            target not in indices
+            target not in claims
             or len(layout) != p.size**2
             or set(layout) - set(".*")
             or layout.count("*") != p.mines
-            or (layout[target] == "*") != (action == "safe")
+            or (layout[target] == "*") != (claims[target] == "o")
             or any(k != "." and (k == "f") != (v == "*") for k, v in zip(state, layout))
         ):
             raise RuntimeError("Invalid counterexample")
@@ -172,21 +198,18 @@ def judge(p: Puzzle, progress: str, action: str, indices: tuple[int, ...] = ()) 
     return Result(status, board, state, target, layout if layout != "-" else "")
 
 
-def _indices(parts: list[str], n: int, progress: str) -> tuple[int, ...]:
-    if not parts:
-        raise InvalidMove("缺少坐标。")
-    indices = []
-    for token in parts:
-        if not re.fullmatch("[A-Ha-h][1-8]", token):
-            raise InvalidMove("用列字母和行号表示坐标，多个坐标用空格隔开。")
-        x, y = ord(token[0].upper()) - 65, int(token[1]) - 1
+def _claims(parts: list[str], n: int, progress: str) -> dict[int, str]:
+    claims = {}
+    for part in parts:
+        token = part[:2]
+        x, y = ord(token[0]) - 65, int(token[1]) - 1
         i = y * n + x
         if max(x, y) >= n:
             raise InvalidMove(f"{token} 超出了 {n}×{n} 棋盘。")
-        if progress[i] != "." or i in indices:
+        if progress[i] != "." or i in claims:
             raise InvalidMove(f"{token} 已翻开、已插旗或在这次提交中重复。")
-        indices.append(i)
-    return tuple(indices)
+        claims[i] = "f" if part[2] == "*" else "o"
+    return claims
 
 
 def _parse(text: str) -> tuple[str, list[str]]:
@@ -197,13 +220,23 @@ def _parse(text: str) -> tuple[str, list[str]]:
         return "board", []
     if text in SUBCOMMANDS:
         return SUBCOMMANDS[text], []
-    if text[-1] in ".*":
-        coords = text[:-1].replace(",", " ").upper().split()
-        joined = "".join(coords)
-        if not re.fullmatch(r"(?:[A-H][1-8]|[1-8][A-H])+", joined):
-            raise InvalidMove("坐标需要一个列字母和一个行号。")
-        cells = [joined[i : i + 2] for i in range(0, len(joined), 2)]
-        return ("mine" if text[-1] == "*" else "safe"), [s if s[0].isalpha() else s[::-1] for s in cells]
+    if "." in text or "*" in text:
+        # A marker applies to the preceding run. Preserve order and duplicates
+        # until the board size and already-open squares can be checked.
+        joined = "".join(text.replace(",", " ").upper().split())
+        marked = []
+        start = 0
+        for match in re.finditer(r"[.*]", joined):
+            coords = joined[start : match.start()]
+            if not re.fullmatch(r"(?:[A-H][1-8]|[1-8][A-H])+", coords):
+                raise InvalidMove("每组需要一个或多个坐标，末尾用 . 报安全或 * 报雷。")
+            for i in range(0, len(coords), 2):
+                pair = coords[i : i + 2]
+                marked.append((pair if pair[0].isalpha() else pair[::-1]) + match.group())
+            start = match.end()
+        if start != len(joined):
+            raise InvalidMove("最后一组坐标缺少末尾的 . 或 *。")
+        return "batch", marked
     return "board", text.split()
 
 
@@ -310,14 +343,15 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
             if action == "reset":
                 progress = puzzle.initial
         n = puzzle.size
-        claims = _indices(args, n, progress) if action in {"safe", "mine"} else ()
-        result = judge(puzzle, progress, "show" if action in {"board", "reset"} else action, claims)
+        claims = _claims(args, n, progress) if action == "batch" else None
+        result = judge(puzzle, progress, "show" if action in {"board", "reset"} else action, claims=claims)
         if result.status == "counterexample":
             cell = coordinate(result.target, n)
-            claim, opposite = ("安全", "是雷") if action == "safe" else ("是雷", "安全")
+            position = list(claims).index(result.target) + 1
+            claim, opposite = ("安全格", "是雷") if claims[result.target] == "o" else ("雷", "安全")
             message = (
-                f"无法推出 {cell} {claim}。图中 {cell} {opposite}，仍符合全部已知线索和规则。"
-                "这是一个反例，原棋盘未变。用 /mines 查看原局。"
+                f"第 {position} 格 {cell} 无法确定为{claim}。图中 {cell} {opposite}，仍符合全部已知线索和规则。"
+                "这是一个反例，整批未落子。用 /mines 查看原局。"
             )
             return Reply(message, render(result.board, result.witness, result.target), "扫雷反例")
         if action == "hint":
@@ -329,6 +363,15 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
                 render(result.board, target=result.target, hint=kind),
                 "扫雷提示",
             )
+        report = ""
+        if result.status == "accepted":
+            flags = sum(kind == "f" for kind in claims.values())
+            opened = len(claims) - flags
+            extra_safe = result.progress.count("o") - progress.count("o") - opened
+            extra_mines = result.progress.count("f") - progress.count("f") - flags
+            report = f"推理正确，翻开 {opened} 格，标雷 {flags} 格。"
+            if extra_safe or extra_mines:
+                report += f"自动翻开 {extra_safe} 格，自动标雷 {extra_mines} 格。"
         if result.board.complete:
             image = render(result.board)
             with db:
@@ -344,7 +387,7 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
                 db.execute("DELETE FROM games WHERE scope=?", (key,))
             path.unlink(missing_ok=True)
             return Reply(
-                f"全部安全格已揭开，通关！{count} 人各完成一题。发送 /mines 可以再来一局。",
+                f"{report}全部安全格已揭开，通关！{count} 人各完成一题。发送 /mines 可以再来一局。",
                 image,
                 accepted=True,
             )
@@ -362,11 +405,11 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
             if result.status == "accepted":
                 _credit_move(db, key, uid)
         if result.status == "accepted":
-            message = f"推理正确，已{'标记' if action == 'mine' else '翻开'} {len(claims)} 格。"
+            message = report
         elif saved and selector is not None:
             message = _resume_text(bool(args))
         else:
-            message = "用 /mines D 3 . 报安全格，/mines C 4 * 报雷。发送 /mines help 查看玩法。"
+            message = "用 . 报安全，* 报雷。可混报，如 /mines 2B. C4* 。发送 /mines help 查看玩法。"
         return Reply(message, image, accepted=result.status == "accepted")
 
 
