@@ -6,10 +6,9 @@
 
 using namespace MineVar;
 
-// A single clue must force ALL its remaining cells to the same state.
-// Never run a whole-board search here: deductions involving several clues
-// remain for the players. Only the two global mine-count limits are automatic.
-static std::string completions(MinesweeperBoard& board, const std::string& progress) {
+// Test each cell against one clue at a time. Never intersect different
+// clues or start a search. Only the two global mine-count limits bypass this.
+static std::string completions(const MinesweeperBoard& board, const std::string& progress) {
     const int n = board.getSize();
     const int unknown = std::ranges::count(progress, '.');
     const int left = board.getTotalMines() - std::ranges::count(progress, 'f');
@@ -21,34 +20,16 @@ static std::string completions(MinesweeperBoard& board, const std::string& progr
         return next;
     }
 
-    struct Scope {
-        std::vector<int> cells;
-        bool canMine = false, canSafe = false;
-    };
-    std::vector<Scope> scopes(n*n);
-    ContradictionSolver(board).visitCandidateSupport(
-        [&](int r, int c, int y, int x, int, bool sight, int mine, int safe) {
-            if (sight) {
-                // A sight ray stops at a flag. Revisit the next square only
-                // after the first unknown on the ray is opened.
-                const int dy = (r > y) - (r < y), dx = (c > x) - (c < x);
-                for (int a = y+dy, b = x+dx; a != r || b != c; a += dy, b += dx)
-                    if (progress[a*n+b] != 'o') return;
-            }
+    auto local = board.cluesOnly();
+    ContradictionSolver(local).visitCandidateSupport(
+        [&](int r, int c, int, int, int, bool, int mine, int safe) {
             if (!mine && !safe) throw std::logic_error("inconsistent clue");
-            auto& scope = scopes[y*n+x];
-            scope.cells.push_back(r*n+c);
-            scope.canMine |= mine != 0;
-            scope.canSafe |= safe != 0;
+            if (mine && safe) return; // Ambiguous for this clue, even if another cell is forced.
+            const char state = mine ? 'f' : 'o';
+            auto& cell = next[r*n+c];
+            if (cell != '.' && cell != state) throw std::logic_error("conflicting clues");
+            cell = state;
         });
-    for (const auto& scope : scopes) {
-        if (scope.canMine == scope.canSafe) continue;
-        char state = scope.canMine ? 'f' : 'o';
-        for (int i : scope.cells) {
-            if (next[i] != '.' && next[i] != state) throw std::logic_error("conflicting clues");
-            next[i] = state;
-        }
-    }
     return next;
 }
 
@@ -87,7 +68,7 @@ int main(int argc, char** argv) try {
     int target = -1;
     if (action == "safe" || action == "mine" || action == "batch") {
         // Keep the single-kind proof interface for offline model evaluation.
-        // Chat batches allow both kinds and resolve completed clues afterwards.
+        // Chat batches allow both kinds and apply single-clue deductions afterwards.
         std::vector<std::pair<int,char>> claims;
         std::string requested(n*n, '.');
         for (std::string token; std::cin >> token;) {

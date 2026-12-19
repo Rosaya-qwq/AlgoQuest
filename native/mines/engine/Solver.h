@@ -324,6 +324,15 @@ class MinesweeperBoard {
 
     int getSize() const { return size; }
     int getTotalMines() const { return totalMines; }
+    // Keep each revealed clue's own rules, but do not use field constraints
+    // (e.g. T forbidding a three-mine line) to reduce its local patterns.
+    MinesweeperBoard cluesOnly() const {
+        auto copy = *this;
+        copy.boardRule = 0;
+        copy.additionalBoardRules.clear();
+        return copy;
+    }
+
     int getBoardRule() const { return boardRule; }
     const vector<int>& getAdditionalBoardRules() const { return additionalBoardRules; }
     int getDefaultClueRule() const { return defaultClueRule; }

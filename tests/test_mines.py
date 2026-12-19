@@ -456,3 +456,44 @@ def test_all_repeated_is_text_only_and_does_not_touch_the_board(local, monkeypat
         assert reply == mines.Reply("提交的格子全部重复。")
     assert path.read_bytes() == original.image == mines.play("42", "7", "", "11").image
     assert mines.ranking("42", "7") == [(1, "11", 0)]
+
+
+def test_real_multiple_one_opens_only_forced_neighbors(local):
+    p = mines.select_puzzle("M", 5, 7118)
+    result = mines.judge(p, p.initial, "batch", claims={17: "o"})
+    assert result.board.cells[17] == "1"  # C4
+    assert all(result.progress[i] == "o" for i in [11, 13, 21, 23])  # B3 D3 B5 D5
+    assert all(result.progress[i] == "." for i in [12, 16, 18, 22])  # C3 B4 D4 C5
+    assert result.progress[8] == "o"  # A further deduction from a newly revealed clue.
+
+
+@pytest.mark.parametrize(
+    "top,clue,grey",
+    [
+        ("fqqqq" "qMqqq" "qqqqq", "1", "o"),
+        ("qqfqq" "qMqqq" "qqqqq", "1", "o"),
+        ("fffqq" "fMfqq" "ffqqq", "11", "f"),
+        ("qfqqq" "qMqqq" "qqqqq", "2", "."),
+    ],
+)
+def test_one_weighted_clue_can_resolve_some_cells_without_resolving_others(local, top, clue, grey):
+    tokens = top + "qqqQQ" + "qqqfM"
+    p = mines.Puzzle("M", 5, 0, tokens.count("f"), tokens, True)
+    result = mines.judge(p, p.initial, "batch", claims={23: "f"})
+    assert result.board.cells[6] == clue
+    assert all(result.progress[i] == grey for i in [1, 5, 7, 11])
+    assert all(result.progress[i] == "." for i in [0, 2, 10, 12])
+
+
+def test_automatic_moves_do_not_combine_clues_or_field_constraints(local):
+    # A1 and B1 together prove C1 safe. Neither does on its own.
+    p = mines.Puzzle("V", 5, 0, 2, "OOqqq" "fqqqq" "qqqqq" "qqqQQ" "qqqfO", False)
+    result = mines.judge(p, p.initial, "batch", claims={23: "f"})
+    assert result.progress[2] == "."
+    assert mines.judge(p, result.progress, "safe", (2,)).status == "accepted"
+
+    # T forbids a mine at C1 next to the two flags. D1 alone is ambiguous.
+    p = mines.Puzzle("T", 5, 0, 4, "ffqOf" "qqqqq" "qqqqq" "qqqQQ" "qqqfO", False)
+    result = mines.judge(p, "ff" + p.initial[2:], "batch", claims={23: "f"})
+    assert result.progress[2] == "."
+    assert mines.judge(p, result.progress, "safe", (2,)).status == "accepted"
