@@ -94,9 +94,10 @@ async def handle_mines(bot: Bot, event: MessageEvent, args: Message = CommandArg
             logger.warning("Cannot update mines player's cached display name")
     message = Message(MessageSegment.text(reply.message))
     if reply.image:
-        segment = MessageSegment.image(reply.image)
-        segment.data["summary"] = reply.summary
-        message.append(segment)
+        for summary, content in ((reply.summary, reply.image), *reply.extra_images):
+            segment = MessageSegment.image(content)
+            segment.data["summary"] = summary
+            message.append(segment)
     try:
         await mines_cmd.send(message)
     except Exception as exc:

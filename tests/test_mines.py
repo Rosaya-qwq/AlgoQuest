@@ -69,6 +69,7 @@ def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
         calls.append(params)
         return mines.Reply("反例", b"proof", "扫雷反例")
 
+    real_play = mines.play
     monkeypatch.setattr(mines, "play", mock_play)
     sent = AsyncMock()
     monkeypatch.setattr(plugin.mines_cmd, "send", sent)
@@ -84,12 +85,18 @@ def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
         segment.type == "image" and segment.data["file"] == "base64://" + base64.b64encode(b"proof").decode()
     )
     assert segment.data["summary"] == "扫雷反例"
+    monkeypatch.setattr(mines, "play", real_play)
+    with pytest.raises(FinishedException):
+        asyncio.run(plugin.handle_mines(bot, event, Message("example V/Q/E'")))
+    assert [s.data["summary"] for s in sent.call_args.args[0] if s.type == "image"] == [
+        "扫雷示例 · V", "扫雷示例 · Q", "扫雷示例 · E'"
+    ]
     monkeypatch.setattr(plugin, "is_superuser", lambda event: True)
     with pytest.raises(FinishedException):
         asyncio.run(
             plugin.handle_mines(bot, SimpleNamespace(user_id=2, message_type="private"), Message("V"))
         )
-    assert sent.await_count == 1
+    assert sent.await_count == 2
 
 
 @pytest.mark.parametrize("action,index", [("safe", 0), ("mine", 0), ("safe", 1), ("mine", 1)])

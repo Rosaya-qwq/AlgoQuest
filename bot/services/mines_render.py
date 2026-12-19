@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 import hashlib
 from io import BytesIO
 from pathlib import Path
@@ -125,6 +125,62 @@ YELLOW = "#ffff00"
 CYAN = "#62edff"
 
 
+def _text(d, x, y, value, height, color=WHITE, *, anchor="mm", bold=False, digits=False):
+    font = _font(int(height), bold, digits)
+    d.text((x, y), str(value), fill=color, font=font, anchor=anchor)
+
+
+def draw_flag(d, x, y, s):
+    line = max(3, round(s / 22))
+    x0, y0 = x - round(s * 0.17), y - round(s * 0.29)
+    pole = round(s * 0.07)
+    d.rectangle((x0, y0, x0 + pole, y + round(s * 0.29)), outline=YELLOW, width=line)
+    a = x0 + pole
+    d.line(
+        [(a, y0 + 1), (x + round(s * 0.25), y - round(s * 0.13)), (a, y + round(s * 0.03))],
+        fill=YELLOW,
+        width=line,
+        joint="curve",
+    )
+
+
+def draw_clue(d, cx, cy, step, clue, color, *, wall=False):
+    text = partial(_text, d)
+    if clue.startswith(("V", "H")):
+        vertical = clue[0] == "V"
+        stroke = 5 if step >= 84 else 3
+        ax, ay = (cx - step * 0.2, cy) if vertical else (cx, cy - step * 0.2)
+        for sign in (-1, 1):
+            end = sign * step * 0.20
+
+            def point(a, b):
+                return (ax + b, ay + a) if vertical else (ax + a, ay + b)
+
+            tip = point(end, 0)
+            d.line([point(0, 0), tip], fill=color, width=stroke)
+            d.line(
+                [point(0.57 * end, -step * 0.09), tip, point(0.57 * end, step * 0.09)],
+                fill=color,
+                width=stroke,
+            )
+        text(
+            cx + step * 0.12 * vertical,
+            cy + step * 0.13 * (not vertical),
+            clue[1:],
+            step * 0.47,
+            color,
+            digits=True,
+            bold=True,
+        )
+    elif len(clue) > 1 and wall:
+        for j, ch in enumerate(clue):
+            dx = (j % 2 - 0.5) * step * 0.36 if j != 2 or len(clue) == 4 else 0
+            dy = (j // 2 - 0.5) * step * 0.36 if len(clue) > 2 else 0
+            text(cx + dx, cy + dy, ch, step * 0.38, color, digits=True, bold=True)
+    else:
+        text(cx, cy, clue, step * (0.55 if len(clue) > 1 else 0.65), color, digits=True, bold=True)
+
+
 def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str = "") -> Image.Image:
     n = board.n
     step = (700 // n) // 2 * 2
@@ -138,22 +194,8 @@ def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str =
     image = Image.new("RGB", (width, bottom + 118), "black")
     d = ImageDraw.Draw(image)
 
-    def text(x, y, value, height, color=WHITE, *, anchor="mm", bold=False, digits=False):
-        font = _font(int(height), bold, digits)
-        d.text((x, y), str(value), fill=color, font=font, anchor=anchor)
-
-    def flag(x, y, s):
-        line = max(3, round(s / 22))
-        x0, y0 = x - round(s * 0.17), y - round(s * 0.29)
-        pole = round(s * 0.07)
-        d.rectangle((x0, y0, x0 + pole, y + round(s * 0.29)), outline=YELLOW, width=line)
-        a = x0 + pole
-        d.line(
-            [(a, y0 + 1), (x + round(s * 0.25), y - round(s * 0.13)), (a, y + round(s * 0.03))],
-            fill=YELLOW,
-            width=line,
-            joint="curve",
-        )
+    text = partial(_text, d)
+    flag = partial(draw_flag, d)
 
     if hint:
         text(36, 44, f"提示    {coordinate(target,n)} {hint}", 37, YELLOW, anchor="lm", bold=True)
@@ -201,38 +243,7 @@ def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str =
             if tag:
                 text(x + step - 6, y + step - 6, tag, 0.227 * step, color, anchor="rb", digits=True)
                 cy -= int(step * 0.05)
-            if clue.startswith(("V", "H")):
-                vertical = clue[0] == "V"
-                ax, ay = (cx - step * 0.2, cy) if vertical else (cx, cy - step * 0.2)
-                for sign in (-1, 1):
-                    end = sign * step * 0.20
-
-                    def point(a, b):
-                        return (ax + b, ay + a) if vertical else (ax + a, ay + b)
-
-                    tip = point(end, 0)
-                    d.line([point(0, 0), tip], fill=color, width=5)
-                    d.line(
-                        [point(0.57 * end, -step * 0.09), tip, point(0.57 * end, step * 0.09)],
-                        fill=color,
-                        width=5,
-                    )
-                text(
-                    cx + step * 0.12 * vertical,
-                    cy + step * 0.13 * (not vertical),
-                    clue[1:],
-                    step * 0.47,
-                    color,
-                    digits=True,
-                    bold=True,
-                )
-            elif len(clue) > 1 and (tag == "W" or "W" in rules):
-                for j, ch in enumerate(clue):
-                    dx = (j % 2 - 0.5) * step * 0.36 if j != 2 or len(clue) == 4 else 0
-                    dy = (j // 2 - 0.5) * step * 0.36 if len(clue) > 2 else 0
-                    text(cx + dx, cy + dy, ch, step * 0.38, color, digits=True, bold=True)
-            else:
-                text(cx, cy, clue, step * (0.55 if len(clue) > 1 else 0.65), color, digits=True, bold=True)
+            draw_clue(d, cx, cy, step, clue, color, wall=tag == "W" or "W" in rules)
         if i == target:
             if hint:
                 color = "#706725" if shade else "#383300"
@@ -292,16 +303,20 @@ def render(
 ) -> bytes:
     # A group's current board owns one stable filename. Overlays and finished
     # games only travel as bytes, so a later move cannot replace a pending reply.
+    if cache is not None and (state is None or witness or hint or board.complete):
+        raise ValueError("Only active positions may be cached")
+    with draw_board(board, witness, target, hint=hint) as image:
+        return png_bytes(image, cache, state)
+
+
+def png_bytes(image: Image.Image, cache: Path | None, state: tuple | None) -> bytes:
     info = PngImagePlugin.PngInfo()
     if cache is not None:
-        if state is None or witness or hint or board.complete:
-            raise ValueError("Only active positions may be cached")
-        if cache.is_symlink():
-            raise OSError("Invalid cache link")
+        if cache.is_symlink() or state is None:
+            raise OSError("Invalid cache link or state")
         info.add_text("state", _state_id(state))
     buf = BytesIO()
-    with draw_board(board, witness, target, hint=hint) as image:
-        image.save(buf, format="PNG", pnginfo=info)
+    image.save(buf, format="PNG", pnginfo=info)
     content = buf.getvalue()
     if cache is not None:
         cache.parent.mkdir(parents=True, exist_ok=True)

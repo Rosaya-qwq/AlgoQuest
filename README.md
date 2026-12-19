@@ -109,12 +109,15 @@ ALGOQUEST_PING_IMAGE_SUMMARY=pong
 | `/mines 9314`、`/mines QM 8x8 9314` | 只给题号时从全部同号记录中抽取。当前题库里 9314 有 20 条记录。按规则、尺寸、题号的顺序填全可精确指定。 |
 | `/mines D 3 .`、`/mines 4 C *` | 句点报安全，星号报雷。A–H 始终为列，1–8 始终为行，顺序可交换，支持连写和批量提交，如 `/min D3 3E .`。 |
 | `/mines 2B. C4*`、`/min D3 E3 . C4 C5 *` | 一次混报安全格和雷。每个符号作用于它前面一组坐标。按输入顺序报告首个无法确定的格子和对应反例，整批保留原局。 |
+| `/mines example E'`（`/min exa E'`、`/mines 示例 E'`） | 查看单条规则的合法布局和易错反例。可用 `/mines example V/Q/E'` 一次看三张图。省略规则列出可用标签。 |
 | `/mines hint`（`hin`） | 高亮一个可证明的格子并给出结论，不代替玩家落子。 |
 | `/mines reset`（`res`）、`/mines giveup`（`giv`） | 重置回本题开局或放弃并结束本局。放弃后不自动抽题。 |
 | `/mines rank`（`/min ran`） | 图片榜按完成题数降序，同分同名次，每页 30 人。普通成员和群管理看本群榜，超级管理员看跨群总榜。 |
 | `/mines help`（`hel`）、`/mines rules`（`rul`） | 查看操作说明和规则表。无效提交只简短提示原因。 |
 
 有进行中的题目时，指定新条件也只返回原局。要换题请先通关或放弃。左上角显示规则说明，左下角显示完整题目标识。灰格在 M、N 等规则中参与特殊计数，问号表示无数字的安全格。
+
+**规则示例。** 每张图只讲一条规则。黄旗是雷，其余格都安全。每个小棋盘下方写有计算过程或错误原因。例如 E' 分别展示横箭头、竖箭头、相等时的 0 和指反方向的错误。组合规则可分开查，如 `/mines example Q/M`。示例用固定布局，不读取本群进度，不开局、不换题、不计参与。
 
 **重复格子。** 跳过已翻开、已标雷的格子。同一条消息中同一格只看第一次，其他新格照常判定。提交的格子全部重复时，只回“提交的格子全部重复。”，不发图、不计参与。若有新格无法确定，按原消息中的序号和坐标指出。
 
@@ -133,10 +136,13 @@ ALGOQUEST_PING_IMAGE_SUMMARY=pong
 ```bash
 .venv/bin/python scripts/build_mines.py /path/to/MinesweeperAI
 .venv/bin/python -m scripts.verify_mines
-.venv/bin/python -m pytest -q tests/test_mines.py tests/test_contact_reports.py
+.venv/bin/python -m scripts.build_mines_examples --output /path/to/preview
+.venv/bin/python -m pytest -q tests/test_mines.py tests/test_mines_examples.py tests/test_contact_reports.py
 ```
 
 构建脚本生成 `build/mines/minevar_judge` 和只读索引 `build/mines/bank.sqlite3`。现有题库共 146,291 条记录，覆盖 179 个规则标签和 716 种规则与尺寸组合。模型仅对提示候选排序，C++ 求解器验证结论和反例。换题使用现有题库，不生成新题。更新源码、权重或题库后重新构建。
+
+单规则示例图在首次使用时生成，保留在运行数据目录的 `mines/examples/`，各群共用。可用 `scripts.build_mines_examples` 预先渲染全部示例并用本地判定器核验，加 `--output` 可另存 PNG 和离线预览页 `index.html`。示例未纳入群棋盘和榜单的清理流程。
 
 运行数据目录下的 `mines/games.sqlite3` 保存当前进度、本局参与名单及每群每人的累计数。每群在 `mines/rendered/` 只保留一张当前棋盘，进度变化时覆盖，通关或放弃时移除。文件丢失可按存档重画。提示、反例、通关图及扫雷榜单只用于当前回复。
 

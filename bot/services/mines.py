@@ -13,6 +13,8 @@ import subprocess
 import threading
 import unicodedata
 
+from bot.services.mines_examples import CATALOG
+from bot.services.mines_example_render import example_png
 from bot.services.paths import PROJECT_ROOT, runtime_data_dir
 from bot.services.mines_render import Board, coordinate, read_cached, record_label, render, rules_text
 
@@ -32,6 +34,7 @@ HELP = """群扫雷 · /mines 简写 /min
 剩余雷数为 0 或等于未知格数时自动完成全盘。
 列 A–H，行 1–8，坐标可连写。重复格子会跳过，同一格只看第一次。? 表示无数字的安全格。
 /mines hint（hin）高亮一格，/mines rules（rul）规则表
+/mines example E'（/min exa E'）查看单条规则的正反例，可用 V/Q/E' 分开看
 /mines reset（res）重置本题，/mines giveup（giv）结束本局
 /mines rank（ran）本群完成榜，超管看跨群总榜
 通关时成功报过格的每人加一题。只看提示、重复报格不算参与。
@@ -50,6 +53,9 @@ SUBCOMMANDS = {
     "giveup": "giveup",
     "giv": "giveup",
     "放弃": "giveup",
+    "example": "example",
+    "exa": "example",
+    "示例": "example",
     "help": "help",
     "hel": "help",
     "帮助": "help",
@@ -89,6 +95,7 @@ class Reply:
     image: bytes | None = None
     summary: str = "扫雷棋盘"
     accepted: bool = False
+    extra_images: tuple[tuple[str, bytes], ...] = ()
 
 
 def _bank():
@@ -215,6 +222,19 @@ def _parse(text: str) -> tuple[str, list[str]]:
     text = unicodedata.normalize("NFKC", text).strip().lower()
     if not text:
         return "board", []
+    command, *args = text.split(maxsplit=1)
+    if SUBCOMMANDS.get(command) == "example":
+        if not args:
+            return "example", []
+        raw = args[0].upper().replace("’", "'").replace("′", "'")
+        names = list(dict.fromkeys(part.strip() for part in raw.split("/")))
+        if len(names) == 1 and (pair := re.fullmatch(r"\+?([A-Z]'?)([A-Z]'?)", names[0])):
+            a, b = pair.groups()
+            if a in CATALOG and b in CATALOG:
+                raise InvalidMove(f"示例只支持单条规则。用 /mines example {a}/{b} 分开看。")
+        if len(names) > 3 or any(name not in CATALOG for name in names):
+            raise InvalidMove("示例只支持单条规则。用 /mines example V/Q/E' 分开看，一次最多 3 条。")
+        return "example", names
     if text in SUBCOMMANDS:
         return SUBCOMMANDS[text], []
     if "." in text or "*" in text:
@@ -428,6 +448,12 @@ def play(bot: str, group: str, text: str, uid: str) -> Reply:
         return Reply(HELP)
     if action == "rules":
         return Reply(rules_text())
+    if action == "example":
+        if not args:
+            return Reply("用 /mines example E' 或 /min exa V/Q/E' 查看规则示例。\n" + "  ".join(CATALOG))
+        summary = "扫雷示例 · " + " / ".join(args)
+        extra = tuple((f"扫雷示例 · {label}", example_png(label)) for label in args[1:])
+        return Reply(summary, example_png(args[0]), f"扫雷示例 · {args[0]}", extra_images=extra)
     key = f"{bot}:group:{group}"
     if not _slots.acquire(blocking=False):
         return Reply("扫雷正在处理其他棋盘，请稍后重试。")
