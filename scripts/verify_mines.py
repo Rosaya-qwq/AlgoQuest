@@ -3,7 +3,7 @@
 from contextlib import closing
 import sqlite3
 
-from bot.services.mines import ASSETS, Puzzle, judge
+from bot.services.mines import ASSETS, Puzzle, _opening, judge
 from bot.services.mines_render import draw_board
 
 
@@ -16,26 +16,29 @@ def verify():
           ORDER BY rule,size"""
         )
         for row in records:
-            p = Puzzle(*row)
-            result = judge(p, p.initial, "show")
-            assert result.board.opened == p.initial.count("o")
+            p, result = _opening(Puzzle(*row))
+            assert result == judge(p, result.progress, "open")
+            assert not result.board.complete
+            automatic += p.initial.count(".") - result.progress.count(".")
             with draw_board(result.board) as image:
                 assert image.width > 0 and image.height > 0
             sizes += 1
             if p.size == 5:
-                # A claim contrary to the bank always has at least one refutation.
-                for i in [
-                    p.tokens.index("f"),
-                    next(i for i, t in enumerate(p.tokens) if t != "f" and t.islower()),
-                ]:
-                    action = "safe" if p.tokens[i] == "f" else "mine"
-                    refuted = judge(p, p.initial, action, (i,))
+                # Refute one incorrect mine claim and one incorrect safe claim
+                # using only squares still unknown in the published opening.
+                for mine in (True, False):
+                    i = next(
+                        i for i, t in enumerate(p.tokens)
+                        if result.progress[i] == "." and (t == "f") == mine
+                    )
+                    action = "safe" if mine else "mine"
+                    refuted = judge(p, result.progress, action, (i,))
                     assert refuted.status == "counterexample" and refuted.target == i
-                    assert refuted.progress == p.initial and refuted.board == result.board
+                    assert refuted.progress == result.progress and refuted.board == result.board
                     with draw_board(result.board, refuted.witness, i):
                         pass
                     examples += 1
-                state = p.initial
+                state = result.progress
                 while not result.board.complete:
                     hint = judge(p, state, "hint")
                     assert hint.status in {"safe", "mine"} and state[hint.target] == "."

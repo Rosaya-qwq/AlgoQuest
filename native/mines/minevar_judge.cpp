@@ -64,6 +64,17 @@ int main(int argc, char** argv) try {
         if (progress[i] == '.') known.setCell(i/n,i%n,rec.cells[i] == 'f' ? MINE : SAFE_UNKNOWN);
     if (!ContradictionSolver(known).hasSolution()) throw std::invalid_argument("inconsistent position");
 
+    auto apply = [&](const std::string& moves) {
+        for (int i = 0; i < n*n; ++i) {
+            if (moves[i] == '.') continue;
+            bool mine = moves[i] == 'f';
+            if (progress[i] != '.' || mine != (rec.cells[i] == 'f'))
+                throw std::logic_error("proof disagrees with known solution");
+            progress[i] = moves[i];
+            if (mine) board.setCell(i/n,i%n,MINE);
+            else reveal(rec,i,mode,board);
+        }
+    };
     std::string status = "board", layout = "-";
     int target = -1;
     if (action == "safe" || action == "mine" || action == "batch") {
@@ -94,21 +105,7 @@ int main(int argc, char** argv) try {
                 break;
             }
         }
-        if (status == "accepted") {
-            do {
-                for (int i = 0; i < n*n; ++i) {
-                    if (requested[i] == '.') continue;
-                    bool mine = requested[i] == 'f';
-                    if (progress[i] != '.' || mine != (rec.cells[i] == 'f'))
-                        throw std::logic_error("proof disagrees with known solution");
-                    progress[i] = requested[i];
-                    if (mine) board.setCell(i/n,i%n,MINE);
-                    else reveal(rec,i,mode,board);
-                }
-                if (action != "batch") break;
-                requested = completions(board, progress);
-            } while (requested.find_first_not_of('.') != std::string::npos);
-        }
+        if (status == "accepted") apply(requested);
     } else if (action == "hint") {
         auto copy = board;
         ContradictionSolver solver(copy);
@@ -129,7 +126,16 @@ int main(int argc, char** argv) try {
                 throw std::logic_error("unproven hint");
             status = mine ? "mine" : "safe";
         }
-    } else if (action != "show") throw std::invalid_argument("bad action");
+    } else if (action != "show" && action != "open") throw std::invalid_argument("bad action");
+
+    // Opening a puzzle is a board request, never a successful player claim.
+    if (action == "open" || (action == "batch" && status == "accepted")) {
+        for (;;) {
+            auto next = completions(board, progress);
+            if (next.find_first_not_of('.') == std::string::npos) break;
+            apply(next);
+        }
+    }
 
     std::cout << status << ' ' << target << ' ' << layout << ' ' << progress << '\n';
     for (int i = 0; i < n*n; ++i) {

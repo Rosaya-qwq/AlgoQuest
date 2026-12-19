@@ -348,19 +348,114 @@ def test_record_label_and_visible_rules():
         assert mines_render.visible_rules(board) == ["#'", pair]
 
 
-@pytest.mark.parametrize("cmd", ["2B. C4*", "B 2 . 4 c *", "２Ｂ．，Ｃ４＊", "2B.C4*", "C4* B2."])
-def test_mixed_submission_cascades_and_caches_once(local, tmp_path, cmd):
+def test_opening_cascades_before_the_only_render_and_reset(local, tmp_path, monkeypatch):
+    # C5=0 opens its neighbours, then D5=1 forces the E4 flag.
+    rendered = []
+    original = mines.render
+
+    def track(board, *args, **kwargs):
+        rendered.append(board)
+        return original(board, *args, **kwargs)
+
+    monkeypatch.setattr(mines, "render", track)
+    first = mines.play("42", "8", "V 5x5 9205", "11")
+    assert first.image and not first.extra_images and not first.accepted
+    (board,) = rendered
+    assert board.cells[22:24] == ("0", "1") and board.cells[19] == "f"
+    with mines._games() as db:
+        (state,) = db.execute("SELECT progress FROM games").fetchone()
+        assert state == "....oo..........ooof.oooo"
+        assert not db.execute("SELECT * FROM contributors").fetchall()
+    assert not mines.ranking("42", None)
+    (path,) = (tmp_path / "mines/rendered").glob("*.png")
+    assert path.read_bytes() == first.image == mines.play("42", "8", "", "12").image
+    assert len(rendered) == 1
+    assert mines.play("42", "8", "D5. E4*", "12") == mines.Reply("提交的格子全部重复。")
+    assert mines.play("42", "8", "E3.", "12").accepted
+    reset = mines.play("42", "8", "reset", "13")
+    assert not reset.accepted and reset.image == first.image
+    assert mines.ranking("42", "8") == [(1, "12", 0)]
+
+
+def test_opening_preserves_ambiguous_clues_and_is_idempotent(local):
+    # Two mines can cancel out at N=0. Only M=1 forces its grey neighbours.
+    tokens = "fqqqq" "qMqqq" "qqqqq" "qqqff" "qqqqN"
+    p = mines.Puzzle("#", 5, 0, tokens.count("f"), tokens, True)
+    opened = mines.judge(p, p.initial, "open")
+    assert opened.board.cells[6] == "1:M" and opened.board.cells[24] == "0:N"
+    assert all(opened.progress[i] == "o" for i in [1, 5, 7, 11])
+    assert all(opened.progress[i] == "." for i in [18, 19, 23])
+    assert opened == mines.judge(p, opened.progress, "open")
+    assert mines.judge(p, p.initial, "show").progress == p.initial
+
+
+@pytest.mark.parametrize("playable", [True, False])
+def test_skip_fully_automatic_opening_without_publishing_or_scoring(local, tmp_path, monkeypatch, playable):
+    import sqlite3
+    from contextlib import closing
+
+    bank = tmp_path / "sample.sqlite3"
+    rows = [
+        ("V", 5, 1234, 1, "OfQQQ" + "QQQQQ" + "q" * 15, False),
+        ("V", 5, 1235, 15, "OoQQQ" + "QQQQQ" + "f" * 15, False),
+    ]
+    if playable:
+        p = mines.select_puzzle("V", 5, 9205)
+        rows.append((p.rule, p.size, p.pid, p.mines, p.tokens, p.colored))
+    with closing(sqlite3.connect(bank)) as db:
+        db.execute("CREATE TABLE policies(rule TEXT)")
+        db.execute("INSERT INTO policies VALUES ('V')")
+        db.execute(
+            "CREATE TABLE puzzles(rule TEXT,size INTEGER,pid INTEGER,mines INTEGER,tokens TEXT,colored INTEGER)"
+        )
+        db.executemany("INSERT INTO puzzles VALUES(?,?,?,?,?,?)", rows)
+        db.commit()
+    monkeypatch.setattr(mines, "_bank", lambda: closing(sqlite3.connect(bank)))
+    rendered = []
+    original = mines.render
+
+    def track(board, **kwargs):
+        rendered.append(board.pid)
+        return original(board, **kwargs)
+
+    monkeypatch.setattr(mines, "render", track)
+    if playable:
+        reply = mines.play("42", "8", "V 5 1234", "11")
+        assert not reply.accepted and reply.image and rendered == [9205]
+        assert "通关" not in reply.message and "1234" not in reply.message
+        assert mines.active_records("42")["8"].endswith("-9205")
+    else:
+        with pytest.raises(mines.InvalidMove, match="自动解完"):
+            mines.play("42", "8", "V 5 1234", "11")
+        assert not rendered and not mines.active_records("42")
+    assert len(list(tmp_path.rglob("*.png"))) == int(playable)
+    assert not mines.ranking("42", None)
+    with mines._games() as db:
+        assert not db.execute("SELECT * FROM contributors").fetchall()
+
+
+def test_opening_already_resolves_previously_reported_pair(local):
     mines.play("42", "8", "V 8x8 10071", "11")
-    reply = mines.play("42", "8", cmd, "12")
-    assert reply.accepted and "翻开 1 格，标雷 1 格" in reply.message
-    assert "自动翻开 2 格，自动标雷 7 格" in reply.message
     with mines._games() as db:
         (state,) = db.execute("SELECT progress FROM games").fetchone()
         assert state == "ffo.....oof.....oof.....off.....ff..........o......o.....o...o.."
+    assert mines.play("42", "8", "2B. C4*", "12") == mines.Reply("提交的格子全部重复。")
+    assert not mines.ranking("42", None)
+
+
+@pytest.mark.parametrize("cmd", ["4B. E2*", "B 4 . 2 e *", "４Ｂ．，Ｅ２＊", "4B.E2*", "E2* B4."])
+def test_mixed_submission_cascades_and_caches_once(local, tmp_path, cmd):
+    mines.play("42", "8", "M 5x5 7118", "11")
+    reply = mines.play("42", "8", cmd, "12")
+    assert reply.accepted and "翻开 1 格，标雷 1 格" in reply.message
+    assert "自动翻开 1 格，自动标雷 3 格" in reply.message
+    with mines._games() as db:
+        (state,) = db.execute("SELECT progress FROM games").fetchone()
+        assert state == "...oof.fof.o.o.foo.o.o.o."
         assert db.execute("SELECT uid FROM contributors").fetchall() == [("12",)]
     assert mines.play("42", "8", "", "15").image == reply.image
     assert len(list(tmp_path.rglob("*.png"))) == 1
-    assert mines.play("42", "8", "A1*", "13") == mines.Reply("提交的格子全部重复。")
+    assert mines.play("42", "8", "A2*", "13") == mines.Reply("提交的格子全部重复。")
     assert mines.ranking("42", "8") == [(1, "12", 0)]
 
 

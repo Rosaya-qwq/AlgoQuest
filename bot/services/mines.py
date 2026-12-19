@@ -30,7 +30,7 @@ HELP = """群扫雷 · /mines 简写 /min
 /mines D 3 .  报安全格，也可写 3 D .
 /mines 4 C *  报雷，也可写 C 4 *
 /mines 2B. C4*  混报安全格和雷，也可写 D3 E3 . C4 *
-整批通过后，单条线索能确定的格子会自动揭晓或标雷，例如 M 的 1 周围灰格全安全。
+开局、重置和提交通过后，单条线索能确定的格子会自动揭晓或标雷，直到需要你继续推理。
 剩余雷数为 0 或等于未知格数时自动完成全盘。
 列 A–H，行 1–8，坐标可连写。重复格子会跳过，同一格只看第一次。? 表示无数字的安全格。
 /mines hint（hin）高亮一格，/mines rules（rul）规则表
@@ -171,7 +171,7 @@ def judge(
     status, at, layout, state, *cells = response
     target = int(at)
     expected = list(progress)
-    outcomes = {"show": {"board"}, "hint": {"safe", "mine", "none"}}
+    outcomes = {"open": {"board"}, "show": {"board"}, "hint": {"safe", "mine", "none"}}
     if status not in outcomes.get(action, {"accepted", "counterexample"}):
         raise RuntimeError("Unexpected mines verdict")
     if status == "accepted":
@@ -179,8 +179,9 @@ def judge(
             expected[i] = kind
     if len(cells) != p.size**2 or len(state) != len(expected) or set(state) - set("of."):
         raise RuntimeError("Invalid mines progress")
+    automatic = action == "open" or (action == "batch" and status == "accepted")
     for i, (wanted, actual, cell) in enumerate(zip(expected, state, cells)):
-        if actual != wanted and not (action == "batch" and status == "accepted" and wanted == "."):
+        if actual != wanted and not (automatic and wanted == "."):
             raise RuntimeError("Unexpected change to mines progress")
         if (cell if cell in {".", "f"} else "o") != actual:
             raise RuntimeError("Mismatched clue state")
@@ -200,6 +201,27 @@ def judge(
         raise RuntimeError("Unexpected layout")
     board = Board(p.rule, p.size, p.pid, p.mines, bool(p.colored), tuple(cells))
     return Result(status, board, state, target, layout if layout != "-" else "")
+
+
+def _opening(puzzle: Puzzle) -> tuple[Puzzle, Result]:
+    """Stop at the first playable position, before rendering, saving or scoring."""
+    result = judge(puzzle, puzzle.initial, "open")
+    if not result.board.complete:
+        return puzzle, result
+
+    # A fully automatic record is unplayable even if requested by number.
+    # Keep the selected rule and size and sample without replacement.
+    with _bank() as bank:
+        rows = bank.execute(
+            "SELECT * FROM puzzles WHERE rule=? AND size=? AND pid<>? ORDER BY random()",
+            (puzzle.rule, puzzle.size, puzzle.pid),
+        )
+        for row in rows:
+            candidate = Puzzle(*row)
+            result = judge(candidate, candidate.initial, "open")
+            if not result.board.complete:
+                return candidate, result
+    raise InvalidMove("这个规则和尺寸的题都会自动解完，请换个规则或尺寸。")
 
 
 def _claims(parts: list[str], n: int, progress: str) -> dict[int, str]:
@@ -350,7 +372,6 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
             if selector is None:
                 return Reply("本群还没有进行中的题目。发送 /mines 开局。")
             puzzle = select_puzzle(*selector)
-            progress = puzzle.initial
         else:
             rule, size, pid, progress = saved
             if action == "batch":
@@ -362,10 +383,11 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
                 if cached is not None:
                     return Reply(_resume_text(bool(args)), cached)
             puzzle = select_puzzle(rule, size, pid)
-            if action == "reset":
-                progress = puzzle.initial
+        if not saved or action == "reset":
+            puzzle, result = _opening(puzzle)
+        else:
+            result = judge(puzzle, progress, "show" if action == "board" else action, claims=claims)
         n = puzzle.size
-        result = judge(puzzle, progress, "show" if action in {"board", "reset"} else action, claims=claims)
         if result.status == "counterexample":
             cell = coordinate(result.target, n)
             position = next(i for i, part in enumerate(args, 1) if part[:2] == cell)
@@ -386,6 +408,7 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
             )
         report = ""
         if result.status == "accepted":
+            assert saved and claims
             flags = sum(kind == "f" for kind in claims.values())
             opened = len(claims) - flags
             extra_safe = result.progress.count("o") - progress.count("o") - opened
