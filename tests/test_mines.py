@@ -237,7 +237,7 @@ def test_giveup_no_roll_random_and_bad_commands(local, monkeypatch, tmp_path):
     for cmd in ["current", "bad", "new V", "v 5x6", "9x9", "93140", "A B *", "1 2 .", "V 4x4", "2 D ?"]:
         with pytest.raises(mines.InvalidMove) as err:
             play(cmd)
-        assert mines.HELP in str(err.value)
+        assert len(str(err.value).splitlines()) == 1 and mines.HELP not in str(err.value)
     with monkeypatch.context() as patch:
         patch.setattr(mines.random, "randint", lambda a, b: 8)
         rolled = play("")
@@ -261,7 +261,7 @@ def test_isolated_games_invalid_input_and_timeout(local, monkeypatch):
     first = play("V 5 9262")
     for args in ({"group": "2"}, {"bot": "5"}):
         assert play("D 3 .", **args) is None
-    for command in ["D1 *", "D3 D3 .", "H1 .", "A0 .", "A1; *", "C 9 *"]:
+    for command in ["H1 .", "A0 .", "A1; *", "C 9 *"]:
         with pytest.raises(mines.InvalidMove):
             play(command)
     with monkeypatch.context() as patch:
@@ -273,8 +273,7 @@ def test_isolated_games_invalid_input_and_timeout(local, monkeypatch):
         with pytest.raises(subprocess.TimeoutExpired):
             play("C4 *")
     assert play("") == first and play("C4 *") != first
-    with pytest.raises(mines.InvalidMove):
-        play("C4 .")
+    assert play("C4 .") is None
 
 
 def test_cooperative_score_once_per_contributor_per_clear(local, tmp_path):
@@ -302,8 +301,7 @@ def test_cooperative_score_once_per_contributor_per_clear(local, tmp_path):
     play("hint", "64")
     assert not play("A1 .", "65").accepted
     assert play("C4 *", "10").accepted
-    with pytest.raises(mines.InvalidMove):
-        play("4 C *", "66")
+    assert play("4 C *", "66") == mines.Reply("提交的格子全部重复。")
     assert play("D3 .", "12").accepted
     assert "2 人" in finish("7").message
     assert not play("D3 .", "11").accepted
@@ -326,13 +324,12 @@ def test_same_coordinate_race(local):
     mines.play("42", "23", "V 5 9262", "14")
 
     def submit(uid):
-        try:
-            return mines.play("42", "23", "D3 .", uid).accepted
-        except mines.InvalidMove:
-            return False
+        return mines.play("42", "23", "D3 .", uid)
 
     with ThreadPoolExecutor(2) as pool:
-        assert sum(pool.map(submit, ["31", "32"])) == 1
+        replies = list(pool.map(submit, ["31", "32"]))
+        assert sum(reply.accepted for reply in replies) == 1
+        assert mines.Reply("提交的格子全部重复。") in replies
     assert len(mines.ranking("42", "23")) == 1
 
 
@@ -356,8 +353,7 @@ def test_mixed_submission_cascades_and_caches_once(local, tmp_path, cmd):
         assert db.execute("SELECT uid FROM contributors").fetchall() == [("12",)]
     assert mines.play("42", "8", "", "15").image == reply.image
     assert len(list(tmp_path.rglob("*.png"))) == 1
-    with pytest.raises(mines.InvalidMove, match="A1"):
-        mines.play("42", "8", "A1*", "13")
+    assert mines.play("42", "8", "A1*", "13") == mines.Reply("提交的格子全部重复。")
     assert mines.ranking("42", "8") == [(1, "12", 0)]
 
 
@@ -368,6 +364,7 @@ def test_mixed_submission_cascades_and_caches_once(local, tmp_path, cmd):
         ("C4* 1A. B1*", "第 2 格 A1 无法确定为安全"),
         ("D3 E3 . C4 C5 * C3.", "第 5 格 C3 无法确定为安全"),
         ("A1* D3.", "第 1 格 A1 无法确定为雷"),
+        ("D1* D3. 3D* A1* 1A.", "第 4 格 A1 无法确定为雷"),
     ],
 )
 def test_first_unprovable_claim_is_identified_without_updating(local, cmd, detail):
@@ -379,11 +376,12 @@ def test_first_unprovable_claim_is_identified_without_updating(local, cmd, detai
     assert not mines.ranking("42", None)
 
 
-@pytest.mark.parametrize("cmd", ["B2. 2B*", "D3 E3*.", "B2. C4", "B2*C4*B2*", "D3 . *", "D3. 1F*"])
+@pytest.mark.parametrize("cmd", ["D3 E3*.", "B2. C4", "D3 . *", "D3. 1F*", "D1* 1F."])
 def test_reject_bad_mixed_submission(local, cmd):
     original = mines.play("42", "7", "V 5x5 9262", "21").image
-    with pytest.raises(mines.InvalidMove):
+    with pytest.raises(mines.InvalidMove) as err:
         mines.play("42", "7", cmd, "22")
+    assert len(str(err.value).splitlines()) == 1 and mines.HELP not in str(err.value)
     assert mines.play("42", "7", "", "21").image == original
 
 
@@ -428,3 +426,33 @@ def test_weighted_clue_and_ambiguous_zero(local):
     assert result.progress[6] == "o"
     assert result.board.cells[24] == "0:N"
     assert all(result.progress[i] == "." for i in [18, 19, 23])
+
+
+def test_ignore_repeated_cells_without_skipping_new_claims(local):
+    def play(text, user="11"):
+        return mines.play("42", "7", text, user)
+
+    play("V 5x5 9262")
+    first = play("D1* D3 3D . D3*")
+    assert first.accepted and "翻开 1 格，标雷 0 格" in first.message
+    second = play("3D* C4* 4C. E3. 3E.", "12")
+    assert second.accepted and "翻开 1 格，标雷 1 格" in second.message
+    assert play("").image == second.image
+    assert mines.ranking("42", "7") == [(1, "11", 0), (1, "12", 0)]
+
+
+def test_all_repeated_is_text_only_and_does_not_touch_the_board(local, monkeypatch, tmp_path):
+    mines.play("42", "7", "V 5x5 9262", "11")
+    original = mines.play("42", "7", "D3. C4*", "11")
+    assert original.accepted
+    (path,) = (tmp_path / "mines/rendered").glob("*.png")
+    with monkeypatch.context() as patch:
+        def unexpected(*args, **kwargs):
+            pytest.fail("A duplicate-only message must not load, judge or draw the puzzle")
+
+        for name in ("judge", "select_puzzle", "render"):
+            patch.setattr(mines, name, unexpected)
+        reply = mines.play("42", "7", "D1. 3D* 4C. C4*", "13")
+        assert reply == mines.Reply("提交的格子全部重复。")
+    assert path.read_bytes() == original.image == mines.play("42", "7", "", "11").image
+    assert mines.ranking("42", "7") == [(1, "11", 0)]

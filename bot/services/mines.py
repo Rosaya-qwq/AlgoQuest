@@ -30,7 +30,7 @@ HELP = """群扫雷 · /mines 简写 /min
 /mines 2B. C4*  混报安全格和雷，也可写 D3 E3 . C4 *
 整批通过后，单条线索的剩余格全安全或全是雷时自动处理，连锁到没有新变化。
 剩余雷数为 0 或等于未知格数时自动完成全盘。
-列 A–H，行 1–8，坐标可连写。? 表示无数字的安全格。
+列 A–H，行 1–8，坐标可连写。重复格子会跳过，同一格只看第一次。? 表示无数字的安全格。
 /mines hint（hin）高亮一格，/mines rules（rul）规则表
 /mines reset（res）重置本题，/mines giveup（giv）结束本局
 /mines rank（ran）本群完成榜，超管看跨群总榜
@@ -58,9 +58,6 @@ SUBCOMMANDS = {
 
 class InvalidMove(ValueError):
     """Input errors safe to display in chat."""
-
-    def __init__(self, detail: str):
-        super().__init__(detail + "\n\n" + HELP)
 
 
 @dataclass(frozen=True)
@@ -207,7 +204,7 @@ def _claims(parts: list[str], n: int, progress: str) -> dict[int, str]:
         if max(x, y) >= n:
             raise InvalidMove(f"{token} 超出了 {n}×{n} 棋盘。")
         if progress[i] != "." or i in claims:
-            raise InvalidMove(f"{token} 已翻开、已插旗或在这次提交中重复。")
+            continue
         claims[i] = "f" if part[2] == "*" else "o"
     return claims
 
@@ -327,6 +324,7 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
                 db.execute("DELETE FROM games WHERE scope=?", (key,))
             path.unlink(missing_ok=True)
             return Reply(f"本群已放弃 {saved[0]} {saved[1]}×{saved[1]} 第 {saved[2]} 题。")
+        claims = None
         selector = _selector(args) if action == "board" else None
         if not saved:
             if selector is None:
@@ -335,6 +333,10 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
             progress = puzzle.initial
         else:
             rule, size, pid, progress = saved
+            if action == "batch":
+                claims = _claims(args, size, progress)
+                if not claims:
+                    return Reply("提交的格子全部重复。")
             if selector is not None:
                 cached = read_cached(path, saved)
                 if cached is not None:
@@ -343,11 +345,10 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
             if action == "reset":
                 progress = puzzle.initial
         n = puzzle.size
-        claims = _claims(args, n, progress) if action == "batch" else None
         result = judge(puzzle, progress, "show" if action in {"board", "reset"} else action, claims=claims)
         if result.status == "counterexample":
             cell = coordinate(result.target, n)
-            position = list(claims).index(result.target) + 1
+            position = next(i for i, part in enumerate(args, 1) if part[:2] == cell)
             claim, opposite = ("安全格", "是雷") if claims[result.target] == "o" else ("雷", "安全")
             message = (
                 f"第 {position} 格 {cell} 无法确定为{claim}。图中 {cell} {opposite}，仍符合全部已知线索和规则。"
