@@ -54,7 +54,7 @@ def test_format_group_config() -> None:
     config = GroupConfig(algo_enabled=True, rank_mode="all", giveup_count=4, emoji_enabled=True)
     text = format_group_config("100", config)
 
-    assert text == "/initialize algo:enable rank:all giveup:4 emoji:enable"
+    assert text == "/initialize algo:enable rank:all giveup:4 emoji:enable mines:disable"
     assert init_args_to_config(parse_init_config_args(text.removeprefix("/initialize "))) == config
 
 

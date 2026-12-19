@@ -79,7 +79,7 @@ def test_cache_sweep_bounds_size_preserves_sources_and_reused_images(tmp_path,mo
     monkeypatch.setattr(image_cache,'runtime_data_dir',lambda:tmp_path/'data')
     monkeypatch.setenv('ALGOQUEST_IMAGE_CACHE_TTL_SECONDS','300')
     monkeypatch.setenv('ALGOQUEST_IMAGE_CACHE_MAX_MB','1')
-    root=tmp_path/'data/contests/boards'
+    root=tmp_path/'data/submissions/ranklist'
     root.mkdir(parents=True)
     expired=root/'old.png'; expired.write_bytes(b'old')
     fresh=root/'fresh.png';fresh.write_bytes(b'new')
@@ -191,3 +191,14 @@ def test_image_expiration_never_replaces_active_or_buffered_problem(tmp_path,mon
         assert all(Path(item.statement_image).parent.exists() for item in values)
     asyncio.run(run())
     build.assert_not_awaited()
+
+
+def test_final_contest_board_survives_ttl_and_size_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALGOQUEST_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ALGOQUEST_IMAGE_CACHE_MAX_MB", "1")
+    path = tmp_path / "contests/boards/1/final.png"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"x" * 1100000)
+    os.utime(path, (0, 0))
+    assert image_cache.cleanup() == 0
+    assert path.is_file()

@@ -43,6 +43,7 @@ _runtime_task: asyncio.Task|None=None
 _retry_after: dict[tuple,float]={}
 _group_cache: dict[str,tuple[float,set[str]]]={}
 _name_cache: dict[int,tuple[float,tuple[str,...],dict[str,str]]]={}
+_pending_tables: dict[tuple[int,str],Message]={}
 
 
 def _chunks(text: str,limit: int=1600):
@@ -70,7 +71,7 @@ async def _private_text(bot: Bot,user_id: str,text: str):
 
 
 def _notice_message(notice):
-    segment=MessageSegment.image(notice.path.resolve().as_uri())
+    segment=MessageSegment.image(notice.png if notice.png is not None else notice.path.resolve().as_uri())
     segment.data["summary"]=notice.summary
     return Message(segment)
 
@@ -155,23 +156,31 @@ async def _broadcast(bot,record,groups,kind,text) -> bool:
     cid=record["id"]
     groups=[str(gid) for gid in groups if not play.delivery_sent(cid,kind,"group:"+str(gid))
             and dispatch.status(cid,str(gid))!="skipped"]
+    key=(cid,kind)
     if not groups:
+        _pending_tables.pop(key,None)
         return True
-    if callable(text):
-        text=text()
-    if inspect.isawaitable(text):
-        text=await text
-    if isinstance(text,rendering.ImageNotice):
-        frozen=json.loads(play.public_message(cid,"image:"+kind,json.dumps({"path":str(text.path),"summary":text.summary,"document":text.document,"width":text.width})))
-        path=Path(frozen["path"])
-        if not path.is_file():
-            text=await rendering.render_notice(cid,frozen["summary"],frozen["document"],width=frozen["width"])
-        else:
-            text=rendering.ImageNotice(path,frozen["summary"],frozen["document"],frozen["width"])
-        parts=[_notice_message(text)]
+    if all(dispatch.status(cid,gid)=="waiting" for gid in groups):
+        return False
+    if key in _pending_tables:
+        parts=[_pending_tables[key]]
     else:
-        text=play.public_message(cid,kind,text)
-        parts=list(_chunks(text))
+        if callable(text):
+            text=text()
+        if inspect.isawaitable(text):
+            text=await text
+        if isinstance(text,rendering.ImageNotice):
+            # Keep one encoded reply across partial retries. A restart can still
+            # reconstruct it from the frozen HTML without a temporary PNG cache.
+            payload={"summary":text.summary,"document":text.document,"width":text.width}
+            frozen=json.loads(play.public_message(cid,"image:"+kind,json.dumps(payload)))
+            if frozen["document"]!=text.document or frozen["width"]!=text.width:
+                text=await rendering.render_notice(cid,frozen["summary"],frozen["document"],
+                                                   width=frozen["width"],keep=kind=="final-rank")
+            parts=[_notice_message(text)]
+        else:
+            text=play.public_message(cid,kind,text)
+            parts=list(_chunks(text))
     complete=True
     for gid in groups:
         target="group:"+gid
@@ -195,6 +204,10 @@ async def _broadcast(bot,record,groups,kind,text) -> bool:
             logger.warning(f"Contest group delivery failed ({type(exc).__name__})")
             if not dispatch.failure(cid,gid):
                 complete=False
+    if complete:
+        _pending_tables.pop(key,None)
+    elif kind in {"freeze","ratings"} and isinstance(parts[0],Message):
+        _pending_tables[key]=parts[0]
     return complete
 
 
@@ -700,6 +713,8 @@ async def _maintain_contest(bot,record,groups):
     record=store.get_contest(cid,bot_id=str(bot.self_id),include_deleted=True)
     now=time.time()
     if record["status"]=="deleted":
+        _pending_tables.pop((cid,"freeze"),None)
+        _pending_tables.pop((cid,"ratings"),None)
         suffix="已结算的Rating保留。" if play.has_settlement(cid) else "不再接受提交，也不再滚榜和结算Rating。"
         cleaned=await _delete_booklets(bot,record)
         if await _broadcast(bot,record,groups,"notice:cancelled",
@@ -748,6 +763,7 @@ async def _maintain_contest(bot,record,groups):
         return
     if not board.roll_complete(cid):
         return
+    _pending_tables.pop((cid,"freeze"),None)
     if not await _broadcast(bot,record,groups,"final-rank",lambda:rendering.render_standings(cid,bot_id=str(bot.self_id),names=names,final=True)):
         return
     if not await _broadcast(bot,record,groups,"problem-ids",board.problems_text(record)):
@@ -838,3 +854,4 @@ async def shutdown():
     for task in tasks:
         with suppress(asyncio.CancelledError,Exception):
             await task
+    _pending_tables.clear()

@@ -37,6 +37,7 @@ plugins = [
     "bot.plugins.blacklist",
     "bot.plugins.emoji_reaction",
     "bot.plugins.stars",
+    "bot.plugins.mines",
 ]
 plugin_dirs = []
 builtin_plugins = []

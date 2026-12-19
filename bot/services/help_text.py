@@ -20,7 +20,9 @@ def admin_help_text(*,superuser: bool=True) -> str:
             '/add <uid> / /remove <uid> - 拉黑或解除拉黑',
             '/delete <uid> - 清除用户的练习解题记录',
             '/initialize algo:enable rank:self giveup:2 emoji:disable - 修改当前会话配置，可只填部分项',
-            '/configuration - 查看当前会话配置',
+            '/initialize mines:enable 或 /init min:enable - 在群内开启扫雷，默认关闭',
+            '/configuration（/config、/conf） - 群内查看本群配置，超管私聊列出全部群和好友配置',
+            '/mines（/min） - 超管私聊查看各群题号，/mines rank 查看扫雷总榜',
             '/emoji <表情>=<ID> / <表情>!=<ID> - 绑定或删除 QQ 回应 ID',
         ])
     return '\n'.join(lines)
@@ -44,6 +46,10 @@ def group_help_text(config: GroupConfig, *, private: bool=False) -> str:
             '/star [+-] [题号] - 查询、收藏或取消收藏，也可以引用题解',
             '/ranklist - '+('看自己的分数和过题记录' if config.rank_mode=='self' else '看完整排行榜'),
         ])
+    if config.mines_enabled and not private:
+        lines.extend(['/mines（/min） - 查看群棋盘，空闲时随机开局，可指定 QM、5x5 或题号',
+                      '/mines D 3 . 报安全，/mines 4 C * 报雷，/mines help 查看玩法',
+                      '/mines rank（/min ran） - 查看本群完成榜，超管看跨群总榜'])
     if config.emoji_enabled:
         lines.extend(['/emoji <表情或ID> - 给消息贴 QQ 表情','/emoji <名称> - 引用一张图片，改预览名字后重发'])
     lines.extend(['',abbreviation_help()])

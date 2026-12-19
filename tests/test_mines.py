@@ -1,0 +1,344 @@
+import asyncio
+import base64
+from io import BytesIO
+import importlib
+import os
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import nonebot
+from nonebot.adapters.onebot.v11 import Message
+from nonebot.exception import FinishedException
+from PIL import Image
+import pytest
+
+from bot.services import commands, group_config as cfg, image_cache, mines, mines_render
+from bot.services.config_commands import update_config_reply
+from bot.services.help_text import group_help_text
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALGOQUEST_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(cfg, "GROUP_CONFIG_PATH", tmp_path / "groups.json")
+    monkeypatch.setattr(cfg, "PRIVATE_CONFIG_PATH", tmp_path / "private.json")
+
+
+@pytest.fixture
+def local():
+    if not all((mines.ASSETS / name).is_file() for name in ("minevar_judge", "bank.sqlite3")):
+        pytest.skip("Build local assets with scripts/build_mines.py to run native integration tests")
+
+
+def test_switches_are_independent_and_copyable():
+    group = SimpleNamespace(group_id=10, user_id=20)
+    private = SimpleNamespace(message_type="private", user_id=20)
+    assert commands.matches_command("/min", "mines") and commands.matches_command("/mines", "mines")
+    assert not cfg.mines_enabled_for_event(group)
+    assert "/mines" not in group_help_text(cfg.GroupConfig(emoji_enabled=True, algo_enabled=True))
+    reply = update_config_reply(group, "min:enable")
+    assert "mines:enable" in reply and cfg.group_bot_enabled(10)
+    assert cfg.bot_enabled_for_event(group) and not cfg.emoji_enabled_for_event(group)
+    assert not cfg.algo_enabled_for_event(group) and not cfg.mines_enabled_for_event(private)
+    assert "/mines" in group_help_text(cfg.config_for_event(group))
+    update_config_reply(group, "emoji:enable")
+    assert cfg.mines_enabled_for_event(group)
+    assert "仅限群聊" in update_config_reply(private, "mines:enable")
+    update_config_reply(group, "mines:disable")
+    assert not cfg.mines_enabled_for_event(group) and cfg.emoji_enabled_for_event(group)
+    assert not cfg.mines_enabled_for_event(private)
+    assert "/mines" not in group_help_text(cfg.GroupConfig(mines_enabled=True), private=True)
+    assert cfg.parse_init_config_args("min:enable mines:disable") is None
+    assert cfg.parse_init_config_args("min:on") is None
+    assert cfg.parse_init_config_args("emoji:disable rank:self giveup:1 min:enable algo:enable")
+
+
+def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
+    try:
+        nonebot.get_driver()
+    except ValueError:
+        nonebot.init(driver="~fastapi", log_level="WARNING")
+    plugin = importlib.import_module("bot.plugins.mines")
+    monkeypatch.setattr(plugin, "is_superuser", lambda event: False)
+    event = SimpleNamespace(group_id=1, user_id=2)
+    bot = SimpleNamespace(self_id="42")
+    calls = []
+
+    def mock_play(*params):
+        calls.append(params)
+        return mines.Reply("反例", b"proof", "扫雷反例")
+
+    monkeypatch.setattr(mines, "play", mock_play)
+    sent = AsyncMock()
+    monkeypatch.setattr(plugin.mines_cmd, "send", sent)
+    monkeypatch.setattr(plugin.mines_cmd, "finish", AsyncMock(side_effect=FinishedException))
+    for enabled in (False, True):
+        cfg.set_group_config(1, cfg.GroupConfig(mines_enabled=enabled))
+        with pytest.raises(FinishedException):
+            asyncio.run(plugin.handle_mines(bot, event, Message("A 1 *")))
+        assert sent.await_count == len(calls) == int(enabled)
+    assert calls == [("42", "1", "A 1 *", "2")]
+    segment = sent.call_args.args[0][-1]
+    assert (
+        segment.type == "image" and segment.data["file"] == "base64://" + base64.b64encode(b"proof").decode()
+    )
+    assert segment.data["summary"] == "扫雷反例"
+    monkeypatch.setattr(plugin, "is_superuser", lambda event: True)
+    with pytest.raises(FinishedException):
+        asyncio.run(
+            plugin.handle_mines(bot, SimpleNamespace(user_id=2, message_type="private"), Message("V"))
+        )
+    assert sent.await_count == 1
+
+
+@pytest.mark.parametrize("action,index", [("safe", 0), ("mine", 0), ("safe", 1), ("mine", 1)])
+def test_ambiguous_even_if_the_bank_agrees(local, action, index):
+    puzzle = mines.select_puzzle("V", 5, 9262)
+    result = mines.judge(puzzle, puzzle.initial, action, (index,))
+    assert result.status == "counterexample" and result.progress == puzzle.initial
+    layout = result.witness
+    assert (layout[index] == "*") == (action == "safe")
+    assert layout.count("*") == 10 and len(layout) == 25
+    # Independently check every visible clue against the returned example.
+    for i, clue in enumerate(result.board.cells):
+        if clue == ".":
+            continue
+        assert layout[i] == "."
+        if clue != "?":
+            neighbors = (k for k in range(25) if abs(k // 5 - i // 5) <= 1 and abs(k % 5 - i % 5) <= 1)
+            assert sum(layout[k] == "*" for k in neighbors) == int(clue)
+
+
+def test_atomic_moves_flags_and_no_leak_on_failure(local):
+    p = mines.select_puzzle("V", 5, 9262)
+    batch = mines.judge(p, p.initial, "safe", (13, 0))
+    assert batch.target == 0 and batch.board.cells[13] == "." and batch.progress == p.initial
+    flagged = mines.judge(p, p.initial, "mine", (17, 22))
+    assert flagged.status == "accepted" and flagged.board.cells[17] == "f"
+    refuted = mines.judge(p, flagged.progress, "safe", (0,))
+    assert refuted.witness[17] == refuted.witness[22] == "*"
+    opened = mines.judge(p, flagged.progress, "safe", (13, 14))
+    assert opened.status == "accepted" and opened.board.cells[13:15] == ("2", "1")
+    assert mines.judge(p, p.initial, "mine", (13,)).witness[13] == "."
+
+
+def test_annotated_coloring_walls_arrows_and_both_tag_orders(local):
+    def board(rule, n, pid):
+        p = mines.select_puzzle(rule, n, pid)
+        return mines.judge(p, p.initial, "show").board
+
+    assert board("+MQ", 5, 8683).rule == "+QM"
+    assert "3:MX" in board("#'", 5, 11179).cells
+    assert "0:MN" in board("&'D'", 5, 11462).cells
+    assert "11" in board("W", 5, 7820).cells
+    assert {"H1", "V2"} <= set(board("E'", 5, 12502).cells)
+    b = board("M", 6, 12991)
+    assert b.colored and b.opened == 2
+    content = mines_render.render(b)
+    with Image.open(BytesIO(content)) as image:
+        assert image.format == "PNG"
+        assert image.getpixel((110, 200)) == (0, 0, 0) and image.getpixel((220, 200)) == (76, 76, 76)
+
+
+def test_two_real_records_play_to_completion(local):
+    for rule, pid, expected in [("#'", 11179, 11), ("&'D'", 11462, 16)]:
+        puzzle = mines.select_puzzle(rule, 5, pid)
+        state = puzzle.initial
+        for _ in range(expected):
+            hint = mines.judge(puzzle, state, "hint")
+            assert hint.status == "safe"
+            accepted = mines.judge(puzzle, state, "safe", (hint.target,))
+            assert accepted.status == "accepted"
+            state = accepted.progress
+        assert accepted.board.complete
+
+
+def test_one_live_board_per_group(local, monkeypatch, tmp_path):
+    def play(command):
+        return mines.play("7", "8", command, "99").image
+
+    folder = tmp_path / "mines/rendered"
+    original = play("V 5x5 9262")
+    (path,) = folder.glob("*.png")
+    assert path.read_bytes() == original
+    with monkeypatch.context() as patch:
+        patch.setattr(mines_render, "draw_board", lambda *a, **kw: pytest.fail("rendered a cache hit"))
+        patch.setattr(mines, "judge", lambda *a, **kw: pytest.fail("re-read the record on a cache hit"))
+        assert play("") == play("QM 8x8") == play("9314") == original
+    rejected = play("D3 A1 .")
+    reverse = play("1 A *")
+    hint = play("hint")
+    assert len({original, rejected, reverse, hint}) == 4 and play("") == original
+    assert play("hin") == hint
+    with Image.open(BytesIO(hint)) as image:
+        targets = [
+            i
+            for i in range(25)
+            if image.getpixel((87 + 140 * (i % 5), 183 + 140 * (i // 5))) == (255, 255, 0)
+        ]
+        assert targets == [13]  # D3
+    assert list(folder.iterdir()) == [path] and path.read_bytes() == original
+    os.utime(path, (1, 1))
+    assert image_cache.cleanup() == 0 and path.is_file()
+    path.unlink()
+    assert play("") == original and path.read_bytes() == original
+    path.write_bytes(b"damaged cache")
+    assert play("") == original
+    changed = play("d 3，3 e .")
+    assert changed != original and list(folder.iterdir()) == [path] and path.read_bytes() == changed
+    assert play("V 5 9262") == changed
+    assert play("res") == original
+    assert play("giveup") is None
+    assert not list(folder.iterdir()) and play("hint") is None
+    assert play("giv") is None and not list(folder.iterdir())
+    assert play("QM 8x8 9314") != original
+
+
+@pytest.mark.parametrize("command", ["D 3 .", "3 D .", "D3.", "3d .", "ｄ３．"])
+def test_swap_axes_and_case(local, command):
+    mines.play("7", "8", "V 5 9262", "99")
+    assert "正确" in mines.play("7", "8", command, "99").message
+    assert "正确" in mines.play("7", "8", "4 c *", "99").message
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("V", ("V", None, None)),
+        ("QM", ("+QM", None, None)),
+        ("mq", ("+QM", None, None)),
+        ("5x5", (None, 5, None)),
+        ("5×5", (None, 5, None)),
+        ("v 5X5", ("V", 5, None)),
+        ("9314", (None, None, 9314)),
+        ("QM 9314", ("+QM", None, 9314)),
+        ("QM 8x8 9314", ("+QM", 8, 9314)),
+        ("&'D' 5 11462", ("&'D'", 5, 11462)),
+        ("D'X'", ("+D'X'", None, None)),
+    ],
+)
+def test_selectors(local, text, expected):
+    action, args = mines._parse(text)
+    assert action == "board" and mines._selector(args) == expected
+    puzzle = mines.select_puzzle(*expected)
+    assert all(
+        want is None or want == got for want, got in zip(expected, (puzzle.rule, puzzle.size, puzzle.pid))
+    )
+
+
+def test_giveup_no_roll_random_and_bad_commands(local, monkeypatch, tmp_path):
+    def play(cmd):
+        return mines.play("4", "1", cmd, "99")
+
+    assert "没有" in play("giveup").message
+    assert "没有" in play("hint").message
+    assert play("help").message == play("hel").message == mines.HELP
+    for cmd in ["current", "bad", "new V", "v 5x6", "9x9", "93140", "A B *", "1 2 .", "V 4x4", "2 D ?"]:
+        with pytest.raises(mines.InvalidMove) as err:
+            play(cmd)
+        assert mines.HELP in str(err.value)
+    with monkeypatch.context() as patch:
+        patch.setattr(mines.random, "randint", lambda a, b: 8)
+        rolled = play("")
+        assert rolled.image and rolled.image == play("5x5").image
+        import sqlite3
+
+        with sqlite3.connect(tmp_path / "mines/games.sqlite3") as db:
+            assert db.execute("select size from games").fetchall() == [(8,)]
+    with monkeypatch.context() as patch:
+        patch.setattr(mines, "select_puzzle", lambda *a: pytest.fail("giveup rolled a puzzle"))
+        assert "放弃" in play("giveup").message
+    assert play("5x5").image
+    assert mines.play("4", "2", "V 5x5 9262", "99").image == mines.play("4", "2", "", "99").image
+    assert len(list((tmp_path / "mines/rendered").glob("*.png"))) == 2
+
+
+def test_isolated_games_invalid_input_and_timeout(local, monkeypatch):
+    def play(msg, group="1", bot="4"):
+        return mines.play(bot, group, msg, "99").image
+
+    first = play("V 5 9262")
+    for args in ({"group": "2"}, {"bot": "5"}):
+        assert play("D 3 .", **args) is None
+    for command in ["D1 *", "D3 D3 .", "H1 .", "A0 .", "A1; *", "C 9 *"]:
+        with pytest.raises(mines.InvalidMove):
+            play(command)
+    with monkeypatch.context() as patch:
+
+        def slow(*args, **kw):
+            raise subprocess.TimeoutExpired("judge", 8)
+
+        patch.setattr(mines.subprocess, "run", slow)
+        with pytest.raises(subprocess.TimeoutExpired):
+            play("C4 *")
+    assert play("") == first and play("C4 *") != first
+    with pytest.raises(mines.InvalidMove):
+        play("C4 .")
+
+
+def test_cooperative_score_once_per_contributor_per_clear(local, tmp_path):
+    def play(text, uid="12", group="7"):
+        return mines.play("42", group, text, uid)
+
+    def finish(group):
+        for _ in range(25):
+            hint = play("hint", "64", group)
+            result = play(hint.message[:2] + (" *" if "是雷" in hint.message else " ."), "12", group)
+            assert result.accepted
+            if "通关" in result.message:
+                return result
+        pytest.fail("The puzzle did not finish")
+
+    assert not mines.ranking("42", None)
+    play("V 5x5 9262", "61")
+    play("C4 *", "11")
+    play("reset", "61")
+    play("D3 .", "14")
+    play("giveup", "61")
+    play("V 5x5 9262", "61")
+    assert mines.active_records("42") == {"7": "[V]5x5-10-9262"}
+    assert not mines.active_records("51")
+    play("hint", "64")
+    assert not play("A1 .", "65").accepted
+    assert play("C4 *", "10").accepted
+    with pytest.raises(mines.InvalidMove):
+        play("4 C *", "66")
+    assert play("D3 .", "12").accepted
+    assert "2 人" in finish("7").message
+    assert not play("D3 .", "11").accepted
+    assert not mines.active_records("42")
+    assert not list((tmp_path / "mines/rendered").iterdir())
+    assert mines.ranking("42", "7") == [(1, "10", 1), (1, "12", 1), (3, "11", 0), (3, "14", 0)]
+    play("V 5x5 9262", "62", "8")
+    assert "1 人" in finish("8").message
+    assert mines.ranking("42", "8") == [(1, "12", 1)]
+    assert mines.ranking("42", None) == [(1, "12", 2), (2, "10", 1), (3, "11", 0), (3, "14", 0)]
+    assert not mines.ranking("4", None)
+    with mines._games() as db:
+        assert db.execute("SELECT COUNT(*) FROM contributors").fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM games").fetchone() == (0,)
+
+
+def test_same_coordinate_race(local):
+    from concurrent.futures import ThreadPoolExecutor
+
+    mines.play("42", "23", "V 5 9262", "14")
+
+    def submit(uid):
+        try:
+            return mines.play("42", "23", "D3 .", uid).accepted
+        except mines.InvalidMove:
+            return False
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(submit, ["31", "32"])) == 1
+    assert len(mines.ranking("42", "23")) == 1
+
+
+def test_record_label_and_visible_rules():
+    assert mines_render.record_label("+QM", 8, 26, 9314, True) == "[Q][M][@c]8x8-26-9314"
+    assert mines_render.record_label("&'D'", 5, 10, 1234, True) == "[D'][#'][@c]5x5-10-1234"
+    for pair in ("MX", "NX", "MN", "LM"):
+        board = mines_render.Board("#'", 5, 1234, 10, True, ("1:" + pair,) + (".",) * 24)
+        assert mines_render.visible_rules(board) == ["#'", pair]

@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import html
+import tempfile
 from pathlib import Path
 
 from bs4 import BeautifulSoup
@@ -20,10 +21,11 @@ BOARD_DIR=runtime_data_dir()/"contests/boards"
 
 @dataclass(frozen=True)
 class ImageNotice:
-    path: Path
+    path: Path | None
     summary: str
     document: str
     width: int = 1180
+    png: bytes | None = None
 
 
 def _escape(value) -> str:
@@ -52,7 +54,14 @@ def table_document(title: str,body: str) -> str:
     return str(page)
 
 
-async def render_notice(cid: int,summary: str,document: str,*,width: int=1180) -> ImageNotice:
+async def render_notice(cid: int,summary: str,document: str,*,width: int=1180,keep: bool=False) -> ImageNotice:
+    # Each live request owns its bytes. The entire group broadcast shares a
+    # single payload without racing individual requests for the same table.
+    if not keep:
+        with tempfile.TemporaryDirectory(prefix="aq-standings-") as folder:
+            path=Path(folder)/"reply.png"
+            await render_html_to_png(document,path,width=width,fit_content=True)
+            return ImageNotice(None,summary,document,width,path.read_bytes())
     digest=hashlib.sha256(('compact-v1'+document).encode()).hexdigest()[:24]
     path=BOARD_DIR/str(cid)/(digest+'.png')
     if not path.is_file():
@@ -97,10 +106,11 @@ def standings_document(record,rows,names,title,*,avatars: dict[str,str]|None=Non
 async def render_standings(cid: int,*,bot_id: str,names: dict[str,str],final: bool=False,reveal_frozen: bool=False) -> ImageNotice:
     record=store.get_contest(cid,bot_id=bot_id)
     rows,frozen=board.standings(cid,bot_id=bot_id,final=final or reveal_frozen)
-    title=f'{record["spec"].name} · {store.contest_id(record)} · '+('最终榜' if final or board.roll_complete(cid) else '封榜中' if frozen else '实时榜')
+    finished=final or board.roll_complete(cid)
+    title=f'{record["spec"].name} · {store.contest_id(record)} · '+('最终榜' if finished else '封榜中' if frozen else '实时榜')
     avatars=await avatar_data_uris([row['user_id'] for row in rows])
     document=standings_document(record,rows,names,title,avatars=avatars)
-    return await render_notice(cid,title,document,width=max(1180,450+len(record['items'])*68))
+    return await render_notice(cid,title,document,width=max(1180,450+len(record['items'])*68),keep=finished)
 
 
 def ratings_document(record,results,names,*,user_id: str|None=None,avatars: dict[str,str]|None=None) -> tuple[str,str]:

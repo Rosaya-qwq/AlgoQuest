@@ -1,3 +1,4 @@
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -74,7 +75,6 @@ def practice(uid, **counts):
 @pytest.fixture
 def aq_board(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "CONTEST_DB_PATH", tmp_path / "contests.sqlite3")
-    monkeypatch.setattr(ranklist, "RANKLIST_DIR", tmp_path / "rank-images")
     monkeypatch.setattr(ranklist, "_download_avatars", AsyncMock(return_value={}))
     monkeypatch.setenv("AQ_INITIAL_RATING", "1500")
     for key in ["ALGOQUEST_RANKLIST_SUBTITLE", "ALGOQUEST_RANKLIST_FOOTER", "ALGOQUEST_USER_RANK_EMPTY_TEXT"]:
@@ -126,18 +126,22 @@ def test_vector_tiebreak_uses_numeric_counts_in_each_difficulty(aq_board):
     assert [row["user_id"] for row in entries] == ["11002", "11001", "11003", "11004"]
 
 
-def test_global_and_personal_images_use_the_same_aq_rank_and_show_initial_card(aq_board, monkeypatch):
+def test_global_and_personal_images_use_the_same_aq_rank_and_show_initial_card(aq_board, monkeypatch, tmp_path):
     captured = Mock(wraps=ranklist._draw_rank_row)
     monkeypatch.setattr(ranklist, "_draw_rank_row", captured)
     async def run():
-        global_path = await ranklist.render_ranklist_image(bot_id="10000")
-        personal_path = await ranklist.render_user_rank_image("10004", bot_id="10000")
-        empty_path = await ranklist.render_user_rank_image("99999", bot_id="10000")
-        assert len({global_path, personal_path, empty_path}) == 3
-        assert all(path.is_file() for path in [global_path, personal_path, empty_path])
+        overall = await ranklist.render_ranklist_image(bot_id="10000")
+        personal = await ranklist.render_user_rank_image("10004", bot_id="10000")
+        empty = await ranklist.render_user_rank_image("99999", bot_id="10000")
+        assert len({overall, personal, empty}) == 3
+        for data in (overall, personal, empty):
+            with Image.open(BytesIO(data)) as image:
+                assert image.format == "PNG"
+                if data != overall:
+                    assert image.height == 590
+        assert not list(tmp_path.rglob("*.png"))
     asyncio.run(run())
     assert [call.kwargs["rank"] for call in captured.call_args_list] == [1, 2, 3, 3, 5, 6]
-    assert Image.open(ranklist.RANKLIST_DIR/"ranklist_10000_10004.png").size[1] == 590
     assert "1500" in ranklist._user_rank_empty_text("新用户", "99999")
     assert "99999" not in play.account_ratings("10000")
 
@@ -155,8 +159,8 @@ def test_rank_command_passes_bot_scope_and_resolves_names_from_aq_entries(aq_boa
     monkeypatch.setattr(plugin, "is_group_admin", AsyncMock(return_value=False))
     monkeypatch.setattr(plugin, "get_event_user_id", lambda _: "10004")
     monkeypatch.setattr(plugin, "remove_rank_user", Mock())
-    global_renderer = AsyncMock(return_value=tmp_path / "rank.png")
-    personal_renderer = AsyncMock(return_value=tmp_path / "self.png")
+    global_renderer = AsyncMock(return_value=b"rank")
+    personal_renderer = AsyncMock(return_value=b"self")
     monkeypatch.setattr(plugin, "render_ranklist_image", global_renderer)
     monkeypatch.setattr(plugin, "render_user_rank_image", personal_renderer)
     async def api(name, **kwargs):
@@ -167,6 +171,7 @@ def test_rank_command_passes_bot_scope_and_resolves_names_from_aq_entries(aq_boa
     monkeypatch.setattr(plugin.rank_cmd, "finish", finish)
     with pytest.raises(FinishedException):
         asyncio.run(plugin.handle_rank(bot, SimpleNamespace(), Message()))
+    assert bot.send.call_args.args[1][0].data["file"].startswith("base64://")
     if all_users:
         assert list(global_renderer.call_args.kwargs["user_names"]) == ["10006", "10001", "10002", "10003", "10004", "10005"]
         assert global_renderer.call_args.kwargs["bot_id"] == "10000"

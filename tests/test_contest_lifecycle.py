@@ -86,7 +86,7 @@ def plugin(game,monkeypatch):
         driver=nonebot.get_driver()
     monkeypatch.setattr(driver.config,"superusers",{"90001"})
     mod=importlib.import_module("bot.plugins.contest")
-    for name in ("_jobs","_runtime_jobs","_pdf_jobs","_pdf_delivery_jobs","_judge_jobs","_judge_rows","_delivery_alert_jobs","_user_locks","_retry_after","_group_cache","_name_cache"):
+    for name in ("_jobs","_runtime_jobs","_pdf_jobs","_pdf_delivery_jobs","_judge_jobs","_judge_rows","_delivery_alert_jobs","_user_locks","_retry_after","_group_cache","_name_cache","_pending_tables"):
         monkeypatch.setattr(mod,name,{})
     async def api(api_name,**kwargs):
         if api_name=="get_group_list":
@@ -939,4 +939,39 @@ def test_live_contest_queue_records_letter_and_clears_after_cancellation(plugin,
         with pytest.raises(asyncio.CancelledError): await task
         await asyncio.sleep(0)
         assert not judge_queue.snapshot('10000')
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", ["freeze", "ratings"])
+def test_shared_temporary_standings_survive_multi_group_retry(plugin, game, kind):
+    mod, bot = plugin
+    sent = []
+    async def send(api, **params):
+        assert api == "send_group_msg"
+        image = params["message"][0].data["file"]
+        assert image.startswith("base64://")
+        sent.append((params["group_id"], image))
+        if len(sent) == 2:
+            raise OSError("transient failure")
+    bot.call_api = send
+    async def run():
+        async def make_image():
+            return await mod.rendering.render_notice(game.cid, kind, "<table/>")
+        draw = AsyncMock(side_effect=make_image)
+        assert not await mod._broadcast(bot, game.record, ["111","222"], kind, draw)
+        assert not await mod._broadcast(bot, game.record, ["111","222"], kind, draw)
+        draw.assert_awaited_once()
+        assert (game.cid,kind) in mod._pending_tables
+        game.clock[0] += 3601
+        assert await mod._broadcast(bot, game.record, ["111","222"], kind, draw)
+        draw.assert_awaited_once()
+        assert not mod._pending_tables
+        assert [x[0] for x in sent] == [111,222,222]
+        assert len({x[1] for x in sent}) == 1
+        assert not list((game.tmp / "boards").rglob("*.png"))
+        async def final():
+            return await mod.rendering.render_notice(game.cid, "最终榜", "<table>final</table>", keep=True)
+        bot.call_api = AsyncMock()
+        assert await mod._broadcast(bot, game.record, ["111","222"], "final-rank", final)
+        assert len(list((game.tmp / "boards").rglob("*.png"))) == 1
     asyncio.run(run())

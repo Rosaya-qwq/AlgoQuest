@@ -146,10 +146,14 @@ def test_real_board_and_rating_images_are_rendered_with_shared_pipeline(games,mo
         standings=await rendering.render_standings(record['id'],bot_id='10000',names=names)
         result={'10001':{'solved':1,'penalty_seconds':60,'performance':1800,'old_rating':1500,'new_rating':1596,'delta':96}}
         change=await rendering.render_ratings(record,result,names)
-        assert standings.path!=change.path
+        from io import BytesIO
         for notice in [standings,change]:
-            assert notice.path.is_file() and Image.open(notice.path).width==1180
+            assert notice.path is None and Image.open(BytesIO(notice.png)).width==1180
             assert '蓝毛' in notice.document and 'ACM：' not in notice.document
+        assert not list(tmp_path.rglob("*.png"))
+        final=await rendering.render_standings(record['id'],bot_id='10000',names=names,final=True)
+        assert final.path.is_file() and final.png is None
+        assert Image.open(final.path).width==1180
     asyncio.run(run())
 
 

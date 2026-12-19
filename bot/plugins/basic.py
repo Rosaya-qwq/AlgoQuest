@@ -12,7 +12,8 @@ from bot.services.group_config import (
     config_for_event,
     private_user_from_event,
 )
-from bot.services.config_commands import INIT_USAGE, show_config_reply, update_config_reply
+from bot.services.config_commands import INIT_USAGE, all_config_lines, show_config_reply, update_config_reply
+from bot.services.contacts import report_pages
 from bot.services.problem_random import difficulty_usage
 from bot.services.help_text import admin_help_text, group_help_text
 from bot.services.permissions import can_manage_config, is_group_admin, is_superuser, is_administrator
@@ -65,7 +66,7 @@ async def handle_help(bot: Bot, event: Event) -> None:
         await help_cmd.finish()
     config=config_for_event(event)
     if superuser:
-        config=replace(config,algo_enabled=True,emoji_enabled=True)
+        config=replace(config,algo_enabled=True,emoji_enabled=True,mines_enabled=True)
     help_text=group_help_text(config,private=private)
     if admin:
         help_text+='\n\n'+('超级管理员命令：' if superuser else '管理员命令：')+'\n'+admin_help_text(superuser=superuser)
@@ -106,10 +107,14 @@ async def handle_init(event: Event, args: Message = CommandArg()) -> None:
 
 
 @config_cmd.handle()
-async def handle_config(event: Event) -> None:
+async def handle_config(bot: Bot, event: Event) -> None:
     if not can_manage_config(event) and not config_exists_for_event(event):
         await config_cmd.finish()
     try:
+        if is_superuser(event) and private_user_from_event(event) == str(event.user_id):
+            for page in report_pages("全部会话配置", await all_config_lines(bot)):
+                await config_cmd.send(page)
+            await config_cmd.finish()
         reply = show_config_reply(event)
     except (OSError, ValueError):
         await config_cmd.finish("没读到这里的配置。")

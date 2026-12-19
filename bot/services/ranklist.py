@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from io import BytesIO
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,6 @@ from PIL import Image, ImageDraw, ImageFont
 from nonebot.log import logger
 
 from bot.services.branding import app_name, env_template, env_text
-from bot.services.paths import runtime_data_dir
 from bot.services.problem_random import DIFFICULTIES
 from bot.services.submission import get_rank_entries as get_practice_rank_entries, RANK_DIFFICULTY_ORDER
 from bot.services.contest_play import account_ratings
@@ -19,7 +19,6 @@ from bot.services.rating_colors import rating_rgb,COLORS
 from bot.services import avatars as avatar_service
 
 
-RANKLIST_DIR = runtime_data_dir() / "submissions/ranklist"
 
 WIDTH = 1180
 MARGIN = 42
@@ -78,7 +77,7 @@ def get_rank_entry_for_user(user_id: str, *, bot_id: str) -> dict[str, Any] | No
     return next((entry for entry in get_rank_entries(bot_id) if entry["user_id"] == str(user_id)), None)
 
 
-async def render_ranklist_image(user_names: dict[str, str] | None = None, *, bot_id: str) -> Path:
+async def render_ranklist_image(user_names: dict[str, str] | None = None, *, bot_id: str) -> bytes:
     entries = _with_display_ranks(get_rank_entries(bot_id))
     user_names = user_names or {}
     avatars = await _download_avatars([entry["user_id"] for entry in entries[:30]])
@@ -122,13 +121,17 @@ async def render_ranklist_image(user_names: dict[str, str] | None = None, *, bot
     footer = _ranklist_footer()
     _draw_text(draw, (MARGIN, height - 52), footer, font_small, MUTED)
 
-    RANKLIST_DIR.mkdir(parents=True, exist_ok=True)
-    output_path = RANKLIST_DIR / f"ranklist_{bot_id}.png"
-    image.save(output_path)
-    return output_path
+    return png_bytes(image)
 
 
-async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None = None, *, bot_id: str) -> Path:
+def png_bytes(image: Image.Image) -> bytes:
+    """Encode a single reply without a shared filename or a persistent cache."""
+    with image, BytesIO() as output:
+        image.save(output, format="PNG")
+        return output.getvalue()
+
+
+async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None = None, *, bot_id: str) -> bytes:
     user_id=str(user_id)
     all_entries=_with_display_ranks(get_rank_entries(bot_id))
     entry=next((item for item in all_entries if item["user_id"]==user_id),None)
@@ -174,10 +177,7 @@ async def render_user_rank_image(user_id: str, user_names: dict[str, str] | None
         draw.rounded_rectangle((left,397,left+cell_width,523),radius=14,fill=_tint(tint),outline=BORDER)
         _draw_text(draw,(int(left)+20,416),_difficulty_label(key),body,tint)
         _draw_text(draw,(int(left)+20,450),str(int(counts.get(key,0))),_load_font(36,bold=True),TEXT)
-    RANKLIST_DIR.mkdir(parents=True,exist_ok=True)
-    path=RANKLIST_DIR/f"ranklist_{bot_id}_{user_id}.png"
-    image.save(path)
-    return path
+    return png_bytes(image)
 
 
 async def _download_avatars(user_ids: list[str], *, size: int = 72) -> dict[str, Image.Image]:

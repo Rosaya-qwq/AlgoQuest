@@ -2,7 +2,6 @@ from __future__ import annotations
 from bot.services.commands import command_aliases
 
 
-from pathlib import Path
 from typing import Any
 
 from nonebot import on_command
@@ -42,18 +41,18 @@ async def handle_rank(bot: Bot, event: Event, args: Message = CommandArg()) -> N
         can_view_all = superuser or rank_mode_for_event(event) == "all" or await is_group_admin(bot, event)
         if can_view_all:
             user_names = await _resolve_rank_user_names(bot, event)
-            image_path = await render_ranklist_image(user_names=user_names, bot_id=str(bot.self_id))
+            image = await render_ranklist_image(user_names=user_names, bot_id=str(bot.self_id))
         else:
             user_id = get_event_user_id(event)
             if user_id is None:
                 await rank_cmd.finish("没读到你的账号，重新发一下试试。")
             user_names = {user_id: await _resolve_user_name(bot, event, user_id)}
-            image_path = await render_user_rank_image(user_id, user_names=user_names, bot_id=str(bot.self_id))
+            image = await render_user_rank_image(user_id, user_names=user_names, bot_id=str(bot.self_id))
     except Exception:
         logger.exception("Failed to render ranklist")
         await rank_cmd.finish("排行榜没画出来，稍后再试一下。")
 
-    await bot.send(event, Message(MessageSegment.image(Path(image_path).resolve().as_uri())))
+    await bot.send(event, Message(MessageSegment.image(image)))
     await rank_cmd.finish()
 
 

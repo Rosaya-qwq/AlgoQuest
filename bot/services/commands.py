@@ -3,7 +3,7 @@ ALIASES = {
     'help': {'hel'}, 'ping': {'pin'}, 'initialize': {'ini', 'init'},
     'configuration': {'conf', 'config'}, 'current': {'cur'}, 'giveup': {'giv'},
     'submit': {'sub'}, 'pass': {'pas'}, 'ranklist': {'ran', 'rank'},
-    'emoji': {'emo'}, 'star': {'sta'}, 'contest': {'cont'}, 'rating': {'rat'},
+    'mines': {'min'}, 'emoji': {'emo'}, 'star': {'sta'}, 'contest': {'cont'}, 'rating': {'rat'},
     'queue': {'que'}, 'delete': {'del'}, 'remove': {'rem'}, 'add': set(), 'set': set(),
 }
 

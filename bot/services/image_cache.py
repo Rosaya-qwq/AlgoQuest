@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import os
+import sqlite3
+from contextlib import closing
 import json
 from pathlib import Path
 import time
@@ -21,9 +23,11 @@ def _number(name,default,minimum):
 def roots() -> list[tuple[Path,int]]:
     data=runtime_data_dir()
     ttl=_number('ALGOQUEST_IMAGE_CACHE_TTL_SECONDS',300,30)
+    # Contest standings and final results are permanent. Freeze broadcasts
+    # release their own temporary image after every target is accounted for.
     return [(data/path,ttl) for path in (
         'codeforces/rendered','atcoder/rendered','solutions','submissions/ranklist',
-        'contests/boards','contests/assets')]+[(data/'tutorials/images',86400)]
+        'contests/assets','mines/rendered')]+[(data/'tutorials/images',86400)]
 
 
 def touch(path: Path):
@@ -73,6 +77,17 @@ def protected_images() -> set[Path]:
                         protected.add((image_root/path.parent.name/path.name).resolve())
             except (OSError,ValueError,TypeError,AttributeError):
                 continue
+    # Only the current board is cached per group. Overlays stay in memory.
+    # Never create the game database here or accept arbitrary paths from rows.
+    games = data / 'mines/games.sqlite3'
+    if games.is_file() and not games.is_symlink():
+        try:
+            with closing(sqlite3.connect(games.resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)) as db:
+                for (name,) in db.execute("SELECT DISTINCT image FROM games WHERE active=1"):
+                    if isinstance(name, str) and Path(name).name == name and name.endswith('.png'):
+                        protected.add((games.parent/'rendered'/name).resolve())
+        except sqlite3.Error:
+            logger.warning('Cannot read active mines image list')
     return protected
 
 
