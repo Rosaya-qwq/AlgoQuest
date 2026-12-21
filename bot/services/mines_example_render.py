@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 
 from bot.services.mines_examples import ANNOTATED, CATALOG, CLUES, FIELDS, Panel, indices
 from bot.services.mines_render import (
-    BLUE, CHECKER, CYAN, RULES, WHITE, _font, draw_clue, draw_flag, png_bytes, read_cached,
+    BLUE, CHECKER, CYAN, RULES, WHITE, _font, draw_clue, draw_flag, labels, png_bytes, read_cached,
 )
 from bot.services.paths import runtime_data_dir
 
@@ -148,31 +148,33 @@ def draw_example(label: str) -> Image.Image:
 # examples so the reference stays readable on a phone.
 CLUE_MODES = tuple(CLUES)
 FIELD_MODES = tuple(label for label in FIELDS if label != "U")
-MODE_EXAMPLES = (
-    ("+QE", "方块＋视野", "按 Q 布雷，按 E 数可见的安全格"),
-    ("+UW", "禁止共边＋雷段", "雷不能共边，按 W 读数。U 只在此组合中出现"),
-    ("#", "逐格规则", "看线索右下角的字母，如 M 表示灰格的雷算两颗"),
-    ("#'", "扩展逐格规则", "角标也可以是组合，如 MX 表示十字范围内加权"),
-    ("&Q", "方块＋逐格", "按 Q 布雷，每格按 # 的角标读数"),
-    ("&'Q", "方块＋扩展逐格", "按 Q 布雷，每格按 #' 的角标读数"),
-)
+MODE_EXAMPLES = ("+QE", "+LM", "+UW", "#", "#'", "&Q", "&'Q")
 
 
 def _mode_sections():
-    def rows(labels):
-        return tuple((label, TITLES[label], RULES[label]) for label in labels)
+    def rows(codes):
+        return tuple(
+            (code, tuple((key, TITLES[key], RULES[key]) for key in labels(code)))
+            for code in codes
+        )
 
     return (
         ("线索规则", "八格包含斜角，四向指上下左右", CYAN, rows(CLUE_MODES)),
         ("场地规则", "单独选用时，数字按 V 计算", "#90edb1", rows(FIELD_MODES)),
-        ("组合与逐格示例", "+QE 也可以写成 QE 或 EQ", "#ffda79", MODE_EXAMPLES),
+        ("组合与逐格示例", "+QE 可写成 QE 或 EQ，U 只在 +UW 中出现", "#ffda79", rows(MODE_EXAMPLES)),
     )
 
 
 def draw_modes() -> Image.Image:
-    header, band, row, gap = 186, 78, 60, 25
+    header, band, line, gap = 186, 78, 48, 25
     sections = _mode_sections()
-    height = header + sum(band + row * len(rows) + gap for _, _, _, rows in sections)
+
+    def row_height(parts):
+        return 12 + line * len(parts)
+
+    height = header + sum(
+        band + sum(row_height(parts) for _, parts in rows) + gap for _, _, _, rows in sections
+    )
     image = Image.new("RGB", (WIDTH, height), "#080c10")
     d = ImageDraw.Draw(image)
     left, right = 42, WIDTH - 42
@@ -198,12 +200,14 @@ def draw_modes() -> Image.Image:
         _text(d, left + 26, y + band // 2, title, 36, accent, anchor="lm", bold=True)
         _text(d, right - 22, y + band // 2, guide, 28, "#d5dfe8", anchor="rm", limit=680)
         y += band
-        for code, name, description in rows:
-            cy = y + row // 2
-            _text(d, 97, cy, code, 37, accent, bold=True, limit=104)
-            _text(d, 176, cy, name, 30, bold=True, anchor="lm", limit=192)
-            _text(d, 388, cy, description, 30, "#e1e9f1", anchor="lm", limit=right - 388)
-            y += row
+        for code, parts in rows:
+            _text(d, 97, y + row_height(parts) // 2, code, 37, accent, bold=True, limit=104)
+            for i, (key, name, description) in enumerate(parts):
+                cy = y + 6 + i * line + line // 2
+                title = f"[{key}]  {name}" if len(parts) > 1 else name
+                _text(d, 176, cy, title, 30, bold=True, anchor="lm", limit=192)
+                _text(d, 388, cy, description, 30, "#e1e9f1", anchor="lm", limit=right - 388)
+            y += row_height(parts)
             d.line((left, y, right, y), fill="#24303a", width=1)
         y += gap
     return image

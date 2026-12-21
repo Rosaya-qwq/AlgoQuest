@@ -17,9 +17,9 @@ from bot.services.paths import runtime_data_dir
 
 RULES = {
     "V": "周围八格的雷数",
-    "M": "周围八格中，灰格的雷算两颗",
-    "N": "周围八格中，黑格与灰格雷数之差的绝对值",
-    "L": "显示值比周围八格的雷数多 1 或少 1",
+    "M": "默认看周围八格，灰格的雷算两颗",
+    "N": "默认看周围八格，取黑格与灰格雷数之差的绝对值",
+    "L": "显示值比周围八格的计数结果多 1 或少 1",
     "W": "周围八格围成一圈，分别列出各段连续雷的长度",
     "W'": "周围八格围成一圈，取最长连续雷段的长度",
     "P": "周围八格围成一圈，统计连续雷段数",
@@ -28,10 +28,6 @@ RULES = {
     "E": "四向可见的安全格总数，含自身，遇雷停止",
     "E'": "横竖视距之差，箭头指示较长的轴，遇雷停止",
     "K": "按国际象棋的马走一步，数落点中的雷",
-    "MX": "上下左右各两格内，灰格的雷算两颗",
-    "NX": "上下左右各两格内，黑格与灰格雷数之差的绝对值",
-    "MN": "周围八格中，黑格雷数与灰格雷数两倍之差的绝对值",
-    "LM": "周围八格中灰雷算两颗，显示值比总数大 1 或小 1",
     "Q": "每个 2×2 区域至少有一颗雷",
     "C": "所有雷沿八个方向连成一片",
     "T": "横、竖、斜方向都不能有连续三颗雷",
@@ -52,18 +48,17 @@ RULES = {
 def rules_text() -> str:
     return (
         "用 /mines [规则] [尺寸]，例如 /mines QM 5x5。\n"
-        "场地规则默认搭配 V。QM 同时使用 Q 和 M，&Q 叠加 Q 和 #，&'D' 叠加 D' 和 #'。"
+        "场地规则默认搭配 V。组合逐条使用，如 LM 同时使用 L 和 M，&Q 叠加 Q 和 #，&'D' 叠加 D' 和 #'。"
         "U 只出现在 +UW 中。? 为无数字的安全格。\n"
         + "\n".join(f"[{key}] {desc}" for key, desc in RULES.items())
     )
 
 
 def labels(rule: str) -> list[str]:
-    if rule.startswith("+"):
-        return re.findall(r"[A-Z]'?", rule)
+    """Split bank labels (+LM) and visible cell tags (LM), preserving primes."""
     if rule.startswith("&"):
         return [rule[2:], "#'"] if rule.startswith("&'") else [rule[1:], "#"]
-    return [rule]
+    return re.findall(r"[A-Z#]'?", rule)
 
 
 def record_label(rule: str, n: int, mines: int, pid: int, colored: bool) -> str:
@@ -73,17 +68,14 @@ def record_label(rule: str, n: int, mines: int, pid: int, colored: bool) -> str:
 
 def visible_rules(board: Board) -> list[str]:
     rules = labels(board.rule)
-    pair = "".join(rules)
-    if pair in RULES and len(rules) > 1:
-        return [pair]
     if any(key.startswith("#") for key in rules):
         for token in board.cells:
             tag = token.partition(":")[2]
-            if tag and tag not in rules:
-                rules.append(tag)
+            if tag:
+                rules.extend(labels(tag))
     elif all(key in {"Q", "C", "T", "T'", "O", "D", "D'", "S", "B", "A", "H", "U"} for key in rules):
         rules.append("V")
-    return rules
+    return list(dict.fromkeys(rules))
 
 
 def coordinate(i: int, n: int) -> str:
@@ -129,7 +121,7 @@ def clue_ranges(board: Board) -> dict[int, ClueRange]:
         if token in {".", "f", "?"}:
             continue
         tag = token.partition(":")[2]
-        rules = [tag] if tag else default
+        rules = labels(tag) if tag else default
         r, c = divmod(i, n)
         if "E" in rules or "E'" in rules:
             # The first unknown can extend the line, but is not yet visible.
@@ -153,7 +145,7 @@ def clue_ranges(board: Board) -> dict[int, ClueRange]:
                 offsets = _KNIGHT
             elif "X'" in rules:
                 offsets = _AXES
-            elif "X" in rules or tag in {"MX", "NX"}:
+            elif "X" in rules:
                 offsets = _CROSS
             else:
                 offsets = _NEIGHBORS

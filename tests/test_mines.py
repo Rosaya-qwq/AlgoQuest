@@ -375,7 +375,19 @@ def test_record_label_and_visible_rules():
     assert mines_render.record_label("&'D'", 5, 10, 1234, True) == "[D'][#'][@c]5x5-10-1234"
     for pair in ("MX", "NX", "MN", "LM"):
         board = mines_render.Board("#'", 5, 1234, 10, True, ("1:" + pair,) + (".",) * 24)
-        assert mines_render.visible_rules(board) == ["#'", pair]
+        assert mines_render.visible_rules(board) == ["#'", *pair]
+        combined = mines_render.Board("+" + pair, 5, 1234, 10, True, ("1",) + (".",) * 24)
+        assert mines_render.visible_rules(combined) == list(pair)
+        assert mines_render.record_label("+" + pair, 5, 10, 1234, True).startswith(f"[{pair[0]}][{pair[1]}]")
+
+
+def test_combined_annotations_show_each_known_rule_once_in_order():
+    cells = ("3:LM", "1:M", "2:MX", "1:NX", "0:MN", "1:X'", "V2:E'", "2:LM") + (".",) * 17
+    board = mines_render.Board("&'D'", 5, 1, 10, True, cells)
+    assert mines_render.visible_rules(board) == ["D'", "#'", "L", "M", "X", "N", "X'", "E'"]
+    assert board.cells == cells
+    assert mines_render.visible_rules(mines_render.Board("#'", 5, 1, 10, True, (".",) * 25)) == ["#'"]
+    assert mines_render.visible_rules(mines_render.Board("+CD", 5, 1, 10, False, (".",) * 25)) == ["C", "D", "V"]
 
 
 def test_opening_cascades_before_the_only_render_and_reset(fixed, tmp_path, monkeypatch):

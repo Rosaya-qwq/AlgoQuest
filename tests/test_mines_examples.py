@@ -52,12 +52,45 @@ def test_mode_sheet_matches_available_rules():
     with mines._bank() as db:
         policies = {r for (r,) in db.execute("SELECT rule FROM policies")}
     clues, fields, examples = [rows for _, _, _, rows in renderer._mode_sections()]
-    singles = [code for code, _, _ in clues + fields]
+    singles = [code for code, _ in clues + fields]
     assert len(singles) == len(set(singles))
     assert set(singles) == {rule for rule in policies if re.fullmatch("[A-Z]'?", rule)}
-    sample_codes = {code for code, _, _ in examples}
-    assert {"+QE", "+UW", "#", "#'", "&Q", "&'Q"} <= sample_codes <= policies
+    sample_codes = {code for code, _ in examples}
+    assert {"+QE", "+LM", "+UW", "#", "#'", "&Q", "&'Q"} <= sample_codes <= policies
     assert mines._rule("EQ") == mines._rule("QE") == "+QE"
+
+
+def test_mode_examples_and_boards_share_single_rule_descriptions(monkeypatch):
+    from bot.services import mines_render as board_ui
+
+    assert set(RULES) == set(CATALOG)
+    mode_rows = {code: parts for _, _, _, rows in renderer._mode_sections() for code, parts in rows}
+    assert [key for key, _, _ in mode_rows["+LM"]] == ["L", "M"]
+    assert [key for key, _, _ in mode_rows["&'Q"]] == ["Q", "#'"]
+    assert {key for parts in mode_rows.values() for key, _, _ in parts} == set(RULES)
+    for parts in mode_rows.values():
+        for key, title, description in parts:
+            assert title == renderer.TITLES[key]
+            assert description == RULES[key]
+            assert f"[{key}] {description}" in board_ui.rules_text().splitlines()
+
+    drawn = []
+
+    def capture(d, x, y, value, *args, **kwargs):
+        drawn.append(value)
+
+    monkeypatch.setattr(renderer, "_text", capture)
+    for key in CATALOG:
+        drawn.clear()
+        with renderer.draw_example(key):
+            assert RULES[key] in drawn
+    monkeypatch.setattr(board_ui, "_text", capture)
+    for code, parts in mode_rows.items():
+        drawn.clear()
+        board = board_ui.Board(code, 7, 1, 18, True, (".",) * 49)
+        with board_ui.draw_board(board):
+            for key, _, description in parts:
+                assert drawn.count(f"[{key}]  {description}") == 1
 
 
 def test_single_rules_only_and_short_errors(tmp_path):
@@ -105,7 +138,7 @@ def test_persistent_and_repairable_across_groups(tmp_path, monkeypatch):
 
 
 def test_coverage_and_directions():
-    assert set(CATALOG) == set(renderer.TITLES) == {s for s in RULES if re.fullmatch("[A-Z#]'?", s)}
+    assert set(CATALOG) == set(renderer.TITLES) == set(RULES)
     for label, cases in CATALOG.items():
         assert len(cases) % 2 == 0
         assert {p.invalid for p in cases} == {True, False}

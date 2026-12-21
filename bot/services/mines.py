@@ -16,10 +16,10 @@ import unicodedata
 from bot.services.mines_examples import CATALOG
 from bot.services.mines_example_render import example_png, mode_png
 from bot.services.paths import PROJECT_ROOT, runtime_data_dir
-from bot.services.mines_render import Board, coordinate, read_cached, record_label, render, rules_text
+from bot.services.mines_render import RULES, Board, coordinate, read_cached, record_label, render, rules_text
 
 ASSETS = PROJECT_ROOT / "build/mines"
-BOARD_STYLE = "checkerboard-v1"
+BOARD_STYLE = ("checkerboard-v2", tuple(RULES.items()))
 _slots = threading.BoundedSemaphore(2)
 _locks = [threading.Lock() for _ in range(64)]
 HELP = """群扫雷 · /mines 简写 /min
