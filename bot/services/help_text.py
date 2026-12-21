@@ -48,6 +48,7 @@ def group_help_text(config: GroupConfig, *, private: bool=False) -> str:
         ])
     if config.mines_enabled and not private:
         lines.extend(['/mines（/min） - 查看群棋盘，空闲时随机开局，可指定 QM、5x5',
+                      '/mines mode（/min mod） - 查看扫雷模式一览图',
                       '/min 8H 7D - 多选查看线索范围和关联线索，不和报格混用',
                       '/mines 2B. C4* - 可混报安全格（.）和雷（*），/mines help 查看玩法',
                       "/mines example E'（/min exa E'） - 查看单条规则的正反例",

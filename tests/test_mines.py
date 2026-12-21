@@ -97,6 +97,10 @@ def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
     assert segment.data["summary"] == "扫雷范围"
     monkeypatch.setattr(mines, "play", real_play)
     with pytest.raises(FinishedException):
+        asyncio.run(plugin.handle_mines(bot, event, Message("mode")))
+    (mode_segment,) = sent.call_args.args[0]
+    assert mode_segment.type == "image" and mode_segment.data["summary"] == "扫雷模式一览"
+    with pytest.raises(FinishedException):
         asyncio.run(plugin.handle_mines(bot, event, Message("example V/Q/E'")))
     assert [s.data["summary"] for s in sent.call_args.args[0] if s.type == "image"] == [
         "扫雷示例 · V",
@@ -108,7 +112,7 @@ def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
         asyncio.run(
             plugin.handle_mines(bot, SimpleNamespace(user_id=2, message_type="private"), Message("V"))
         )
-    assert sent.await_count == 2
+    assert sent.await_count == 3
 
 
 @pytest.mark.parametrize("action,index", [("safe", 0), ("mine", 0), ("safe", 1), ("mine", 1)])
@@ -676,11 +680,17 @@ def test_selections_are_read_only_and_keep_the_original_cached(fixed, tmp_path):
     assert play("1A").image == board.image
     assert play("E7").image != play("D7").image
     with Image.open(BytesIO(play("8H 7D E7").image)) as image:
-        # C6 is covered by D7, F8 constrains E7, E6 does both.
-        for cell, color in [("C6", mines_render.BLUE), ("F8", mines_render.GREEN), ("E6", mines_render.TEAL)]:
+        # D7 is both selected and a clue for E7. Apply a single 50% tint
+        # on each base color even where two directions overlap.
+        for cell, color in [
+            ("C6", mines_render.BLUE), ("C7", mines_render.BLUE), ("F8", mines_render.GREEN),
+            ("E6", mines_render.TEAL), ("D7", mines_render.TEAL),
+        ]:
             row, col = divmod(mines._index(cell, 8), 8)
             rgb = image.getpixel((88 + 86 * col + 12, 178 + 86 * row + 12))
-            assert rgb == tuple(bytes.fromhex(color[0][1:]))
+            base = 76 if (row + col) % 2 else 0
+            assert color[3] == 128
+            assert rgb == tuple((v * 128 + base * 127 + 127) // 255 for v in color[:3])
         assert image.getpixel((88 + 86 * 7 + 4, 178 + 86 * 7 + 4)) == (255, 255, 0)
     assert play("").image == path.read_bytes() == board.image
     assert list(tmp_path.rglob("*.png")) == [path]
@@ -711,6 +721,7 @@ def test_selecting_question_marks_and_bad_inputs(fixed):
 @pytest.mark.parametrize(
     "rule,token,expected",
     [
+        ("V", "2", {6, 7, 8, 11, 13, 16, 17, 18}),
         ("+CD", "2", {6, 7, 8, 11, 13, 16, 17, 18}),
         ("+MN", "1", {6, 7, 8, 11, 13, 16, 17, 18}),
         ("W", "12", {6, 7, 8, 11, 13, 16, 17, 18}),
@@ -727,8 +738,9 @@ def test_selecting_question_marks_and_bad_inputs(fixed):
 def test_selected_ranges_follow_the_individual_clue(rule, token, expected):
     board = mines_render.Board(rule, 5, 1, 8, True, (".",) * 12 + (token,) + (".",) * 12)
     ranges = mines_render.clue_ranges(board)
-    assert ranges[12].highlighted == ranges[12].unresolved == expected
-    assert mines_render.selection_layers(ranges, (12,)) == (expected, set())
+    assert ranges[12].unresolved == expected
+    assert ranges[12].highlighted == expected | {12}
+    assert mines_render.selection_layers(ranges, (12,)) == (expected | {12}, set())
     for i in range(25):
         if i != 12:
             assert mines_render.selection_layers(ranges, (i,)) == (set(), {12} if i in expected else set())
@@ -751,6 +763,19 @@ def test_sight_stops_before_blank_and_flag(rule, token):
     assert mines_render.selection_layers({0: area}, (3, 10)) == (set(), set())
 
 
+@pytest.mark.parametrize("n", [5, 6, 7, 8])
+def test_checkerboard_is_independent_of_bank_color_tag(n):
+    board = mines_render.Board("V", n, 0, 8, False, (".",) * (n * n))
+    step = (700 // n) // 2 * 2
+    left = (864 - step * n) // 2
+    with mines_render.draw_board(board) as image:
+        for i in range(n * n):
+            r, c = divmod(i, n)
+            color = 76 if (r + c) % 2 else 0
+            assert image.getpixel((left + c * step + 10, 178 + r * step + 10)) == (color,) * 3
+    assert "@c" not in mines_render.record_label("V", n, 8, 0, board.colored)
+
+
 def test_render_grays_only_resolved_clues_and_questions(tmp_path):
     cells = ("1", "f", ".", ".", "2", "?", "?") + (".",) * 18
     board = mines_render.Board("V", 5, 0, 8, False, cells)
@@ -760,7 +785,8 @@ def test_render_grays_only_resolved_clues_and_questions(tmp_path):
             x, y = 82 + 140 * (i % 5), 178 + 140 * (i // 5)
             return image.crop((x + 10, y + 10, x + 130, y + 130)).getextrema()[0][1]
 
-        assert brightest(0) == brightest(5) == 128
+        assert brightest(0) == 128
+        assert brightest(5) == 166
         assert brightest(4) == 255
     assert mines_render.render(board, selected=(1, 5)) == mines_render.render(board)
     with pytest.raises(ValueError):

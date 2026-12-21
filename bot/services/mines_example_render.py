@@ -1,11 +1,13 @@
-"""Permanent rule examples. These images never share a path with a group game."""
+"""Shared mines reference images, independent of all group games."""
 
 import threading
 
 from PIL import Image, ImageDraw
 
-from bot.services.mines_examples import CATALOG, FIELDS, ANNOTATED, Panel, indices
-from bot.services.mines_render import RULES, CYAN, WHITE, _font, draw_clue, draw_flag, png_bytes, read_cached
+from bot.services.mines_examples import ANNOTATED, CATALOG, CLUES, FIELDS, Panel, indices
+from bot.services.mines_render import (
+    BLUE, CHECKER, CYAN, RULES, WHITE, _font, draw_clue, draw_flag, png_bytes, read_cached,
+)
 from bot.services.paths import runtime_data_dir
 
 
@@ -66,14 +68,13 @@ def _panel(d, label: str, panel: Panel, center: int, y: int):
     _text(d, center, y + 39, f"{status}   {panel.title}", 30, accent, bold=True)
     for i in range(25):
         x0, y0 = left + (i % 5) * STEP, top + (i // 5) * STEP
-        shade = colored and i % 2
-        fill = "#4c4c4c" if shade else "#000000"
+        bounds = (x0, y0, x0 + STEP - 1, y0 + STEP - 1)
+        d.rectangle(bounds, fill=CHECKER[i % 2])
         if i in focus:
             if field and panel.invalid:
-                fill = "#501f25"
+                d.rectangle(bounds, fill=(165, 52, 65, 128))
             elif not colored:
-                fill = "#114352"
-        d.rectangle((x0, y0, x0 + STEP, y0 + STEP), fill=fill)
+                d.rectangle(bounds, fill=BLUE)
         if i in mines:
             draw_flag(d, x0 + STEP // 2, y0 + STEP // 2, STEP)
     for k in range(6):
@@ -118,7 +119,7 @@ def draw_example(label: str) -> Image.Image:
     rows = (len(cases) + 1) // 2
     height = HEADER + rows * ROW + 8
     image = Image.new("RGB", (WIDTH, height), "#080c10")
-    d = ImageDraw.Draw(image)
+    d = ImageDraw.Draw(image, "RGBA")
     _text(d, 42, 52, f"[{label}]  {TITLES[label]}", 46, WHITE, anchor="lm", bold=True)
     _text(d, WIDTH - 42, 55, f"/mines example {label}", 27, MUTED, anchor="rm")
     _text(d, 42, 111, RULES[label], 32, WHITE, anchor="lm", limit=WIDTH - 84)
@@ -143,12 +144,87 @@ def draw_example(label: str) -> Image.Image:
     return image
 
 
+# U is available only as +UW. Keep combinations and per-cell modes as
+# examples so the reference stays readable on a phone.
+CLUE_MODES = tuple(CLUES)
+FIELD_MODES = tuple(label for label in FIELDS if label != "U")
+MODE_EXAMPLES = (
+    ("+QE", "方块＋视野", "按 Q 布雷，按 E 数可见的安全格"),
+    ("+UW", "禁止共边＋雷段", "雷不能共边，按 W 读数。U 只在此组合中出现"),
+    ("#", "逐格规则", "看线索右下角的字母，如 M 表示灰格的雷算两颗"),
+    ("#'", "扩展逐格规则", "角标也可以是组合，如 MX 表示十字范围内加权"),
+    ("&Q", "方块＋逐格", "按 Q 布雷，每格按 # 的角标读数"),
+    ("&'Q", "方块＋扩展逐格", "按 Q 布雷，每格按 #' 的角标读数"),
+)
+
+
+def _mode_sections():
+    def rows(labels):
+        return tuple((label, TITLES[label], RULES[label]) for label in labels)
+
+    return (
+        ("线索规则", "八格包含斜角，四向指上下左右", CYAN, rows(CLUE_MODES)),
+        ("场地规则", "单独选用时，数字按 V 计算", "#90edb1", rows(FIELD_MODES)),
+        ("组合与逐格示例", "+QE 也可以写成 QE 或 EQ", "#ffda79", MODE_EXAMPLES),
+    )
+
+
+def draw_modes() -> Image.Image:
+    header, band, row, gap = 186, 78, 60, 25
+    sections = _mode_sections()
+    height = header + sum(band + row * len(rows) + gap for _, _, _, rows in sections)
+    image = Image.new("RGB", (WIDTH, height), "#080c10")
+    d = ImageDraw.Draw(image)
+    left, right = 42, WIDTH - 42
+    _text(d, left, 57, "扫雷模式一览", 54, bold=True, anchor="lm")
+    _text(d, left, 133, "开局", 30, MUTED, anchor="lm")
+    _text(d, 127, 133, "/mines Q 5x5", 32, bold=True, anchor="lm")
+    _text(d, 420, 133, "看示例", 30, MUTED, anchor="lm")
+    _text(d, 535, 133, "/mines example Q", 32, bold=True, anchor="lm")
+    # A miniature valid board uses the same flag, checker and digits as play.
+    step = 44
+    for i, cell in enumerate(("1", "f", "2", "1", "2", "f", "0", "1", "1")):
+        r, c = divmod(i, 3)
+        x, y = right - (3 - c) * step, 26 + r * step
+        d.rectangle((x, y, x + step, y + step), fill=CHECKER[i % 2], outline="#acb6bf", width=1)
+        if cell == "f":
+            draw_flag(d, x + step // 2, y + step // 2, step)
+        else:
+            draw_clue(d, x + step // 2, y + step // 2, step, cell, WHITE)
+    y = header
+    for title, guide, accent, rows in sections:
+        d.rectangle((left, y, right, y + band - 1), fill="#16222d")
+        d.rectangle((left, y, left + 6, y + band - 1), fill=accent)
+        _text(d, left + 26, y + band // 2, title, 36, accent, anchor="lm", bold=True)
+        _text(d, right - 22, y + band // 2, guide, 28, "#d5dfe8", anchor="rm", limit=680)
+        y += band
+        for code, name, description in rows:
+            cy = y + row // 2
+            _text(d, 97, cy, code, 37, accent, bold=True, limit=104)
+            _text(d, 176, cy, name, 30, bold=True, anchor="lm", limit=192)
+            _text(d, 388, cy, description, 30, "#e1e9f1", anchor="lm", limit=right - 388)
+            y += row
+            d.line((left, y, right, y), fill="#24303a", width=1)
+        y += gap
+    return image
+
+
+def mode_png() -> bytes:
+    path = runtime_data_dir() / "mines/mode.png"
+    state = ("mode-v1", _mode_sections())
+    with _lock:
+        if cached := read_cached(path, state):
+            return cached
+        with draw_modes() as image:
+            return png_bytes(image, path, state)
+
+
 def example_png(label: str) -> bytes:
     # Validate before forming any path. Only fixed single-rule labels are allowed.
     if label not in CATALOG:
         raise ValueError("Unknown example")
     path = runtime_data_dir() / "mines/examples" / (label + ".png")
-    state = ("example-v2", label, RULES[label], TITLES[label], CATALOG[label])
+    state = ("example-v3", label, RULES[label], TITLES[label], CATALOG[label])
     with _lock:
         if cached := read_cached(path, state):
             return cached

@@ -14,20 +14,21 @@ import threading
 import unicodedata
 
 from bot.services.mines_examples import CATALOG
-from bot.services.mines_example_render import example_png
+from bot.services.mines_example_render import example_png, mode_png
 from bot.services.paths import PROJECT_ROOT, runtime_data_dir
 from bot.services.mines_render import Board, coordinate, read_cached, record_label, render, rules_text
 
 ASSETS = PROJECT_ROOT / "build/mines"
-BOARD_STYLE = "resolved-clues-v1"
+BOARD_STYLE = "checkerboard-v1"
 _slots = threading.BoundedSemaphore(2)
 _locks = [threading.Lock() for _ in range(64)]
 HELP = """群扫雷 · /mines 简写 /min
 /mines  查看本群当前局。空闲时随机抽规则、边长、题目
+/mines mode（mod）查看模式一览图
 /mines V 或 /mines QM  限定规则，组合可省略 +
 /mines 5x5 或 /mines V 5x5  限定尺寸
 /min 8H 7D  多选看范围，坐标连写，不和报格混用
-蓝色为所选线索的范围，绿色为影响所选空格的线索，重叠处为蓝绿色。
+蓝色标出所选线索自身和范围，绿色标出影响所选空格的线索，重叠处为蓝绿色。
 已完成的线索和问号显示为灰色。选中已标雷或问号格无效果。
 E 和 E' 只高亮自身和四向连续的已知安全格。
 /mines D 3 .  报安全格，也可写 3 D .
@@ -47,6 +48,9 @@ SUBCOMMANDS = {
     "hint": "hint",
     "hin": "hint",
     "提示": "hint",
+    "mode": "mode",
+    "mod": "mode",
+    "模式": "mode",
     "rules": "rules",
     "rul": "rules",
     "规则": "rules",
@@ -502,6 +506,8 @@ def play(bot: str, group: str, text: str, uid: str) -> Reply:
     action, args = _parse(text)
     if action == "help":
         return Reply(HELP)
+    if action == "mode":
+        return Reply("", mode_png(), "扫雷模式一览")
     if action == "rules":
         return Reply(rules_text())
     if action == "example":

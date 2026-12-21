@@ -28,6 +28,38 @@ def test_example_has_no_game_dependency(command, tmp_path, monkeypatch):
     assert not (tmp_path / "mines/rendered").exists()
 
 
+def test_mode_image_is_shared_and_never_uses_game_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(mines, "_games", lambda: pytest.fail("read game data"))
+    monkeypatch.setattr(mines, "_bank", lambda: pytest.fail("read puzzle bank"))
+    reply = mines.play("42", "1", "mode", "2")
+    path = tmp_path / "mines/mode.png"
+    assert reply.image == path.read_bytes() and reply.image
+    assert not reply.accepted and not reply.message and not reply.extra_images
+    assert [f for f in tmp_path.rglob("*") if f.is_file()] == [path]
+    with Image.open(BytesIO(reply.image)) as image:
+        assert image.width == renderer.WIDTH and image.height > image.width
+        image.verify()
+    with monkeypatch.context() as patch:
+        patch.setattr(renderer, "draw_modes", lambda: pytest.fail("redrew a cached mode list"))
+        for command in ("MOD", "模式", "ｍｏｄｅ"):
+            assert mines.play("42", "3", command, "4") == reply
+    path.write_bytes(b"truncated")
+    assert mines.play("42", "1", "mode", "2") == reply
+
+
+@pytest.mark.skipif(not (mines.ASSETS / "bank.sqlite3").exists(), reason="local bank is not installed")
+def test_mode_sheet_matches_available_rules():
+    with mines._bank() as db:
+        policies = {r for (r,) in db.execute("SELECT rule FROM policies")}
+    clues, fields, examples = [rows for _, _, _, rows in renderer._mode_sections()]
+    singles = [code for code, _, _ in clues + fields]
+    assert len(singles) == len(set(singles))
+    assert set(singles) == {rule for rule in policies if re.fullmatch("[A-Z]'?", rule)}
+    sample_codes = {code for code, _, _ in examples}
+    assert {"+QE", "+UW", "#", "#'", "&Q", "&'Q"} <= sample_codes <= policies
+    assert mines._rule("EQ") == mines._rule("QE") == "+QE"
+
+
 def test_single_rules_only_and_short_errors(tmp_path):
     help_reply = mines.play("42", "1", "example", "2")
     assert "/mines example" in help_reply.message and not help_reply.image
@@ -109,6 +141,7 @@ def test_game_pair_order_and_progress(tmp_path):
     board = mines.play("42", "1", "V 5x5", "2")
     active = mines.active_records("42")
     mines.play("42", "1", "example Q", "3")
+    mines.play("42", "1", "mode", "3")
     assert mines.active_records("42") == active
     assert mines.play("42", "1", "", "3").image == board.image
     assert not mines.ranking("42", "1")

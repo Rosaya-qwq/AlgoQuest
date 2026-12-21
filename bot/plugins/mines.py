@@ -92,7 +92,7 @@ async def handle_mines(bot: Bot, event: MessageEvent, args: Message = CommandArg
             await asyncio.to_thread(user_names.remember_user_name, str(bot.self_id), uid, nickname)
         except (OSError, sqlite3.Error):
             logger.warning("Cannot update mines player's cached display name")
-    message = Message(MessageSegment.text(reply.message))
+    message = Message(MessageSegment.text(reply.message)) if reply.message else Message()
     if reply.image:
         for summary, content in ((reply.summary, reply.image), *reply.extra_images):
             segment = MessageSegment.image(content)

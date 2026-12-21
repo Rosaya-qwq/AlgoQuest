@@ -19,15 +19,15 @@ RULES = {
     "V": "周围八格的雷数",
     "M": "周围八格中，灰格的雷算两颗",
     "N": "周围八格中，黑格与灰格雷数之差的绝对值",
-    "L": "显示值比实际值大 1 或小 1",
+    "L": "显示值比周围八格的雷数多 1 或少 1",
     "W": "周围八格围成一圈，分别列出各段连续雷的长度",
     "W'": "周围八格围成一圈，取最长连续雷段的长度",
     "P": "周围八格围成一圈，统计连续雷段数",
     "X": "统计上下左右各两格内的雷",
-    "X'": "只统计上下左右紧邻的四格",
+    "X'": "只数上下左右紧邻四格里的雷",
     "E": "四向可见的安全格总数，含自身，遇雷停止",
     "E'": "横竖视距之差，箭头指示较长的轴，遇雷停止",
-    "K": "统计走一步国际象棋马能到达的格子里的雷",
+    "K": "按国际象棋的马走一步，数落点中的雷",
     "MX": "上下左右各两格内，灰格的雷算两颗",
     "NX": "上下左右各两格内，黑格与灰格雷数之差的绝对值",
     "MN": "周围八格中，黑格雷数与灰格雷数两倍之差的绝对值",
@@ -37,9 +37,9 @@ RULES = {
     "T": "横、竖、斜方向都不能有连续三颗雷",
     "T'": "每颗雷都属于至少一段横、竖或斜向的三连雷",
     "O": "安全格四向连通，所有雷都能沿雷四向走到边界",
-    "D": "每颗雷与且仅与一颗雷共边",
+    "D": "每颗雷恰好与另一颗雷共边",
     "D'": "雷组成长 1–4 的直船，船间不能接触，含斜角",
-    "S": "所有雷组成一条四向相连、无分叉的蛇",
+    "S": "所有雷四向连成一条蛇，不分叉、不闭环",
     "B": "所有行和列的雷数相等",
     "A": "两颗雷之间不能相距一个马步",
     "H": "雷不能左右相邻",
@@ -134,7 +134,7 @@ def clue_ranges(board: Board) -> dict[int, ClueRange]:
         if "E" in rules or "E'" in rules:
             # The first unknown can extend the line, but is not yet visible.
             # A flag blocks the ray completely. '?' is confirmed safe.
-            area = {i}
+            area = set()
             unresolved = set()
             for dr, dc in _AXES:
                 y, x = r + dr, c + dc
@@ -159,6 +159,8 @@ def clue_ranges(board: Board) -> dict[int, ClueRange]:
                 offsets = _NEIGHBORS
             area = {(r + dr) * n + c + dc for dr, dc in offsets if 0 <= r + dr < n and 0 <= c + dc < n}
             unresolved = {j for j in area if board.cells[j] == "."}
+        # The selected clue is part of the overlay, never an unknown neighbor.
+        area.add(i)
         ranges[i] = ClueRange(frozenset(area), frozenset(unresolved))
     return ranges
 
@@ -198,10 +200,11 @@ def _question_font(size: int):
 WHITE = "#ffffff"
 YELLOW = "#ffff00"
 CYAN = "#62edff"
-# Keep the checkerboard legible on M, N and annotated boards.
-BLUE = ("#143b87", "#345fa2")
-GREEN = ("#145621", "#397839")
-TEAL = ("#00646b", "#238990")
+CHECKER = ("#000000", "#4c4c4c")
+# One half-opacity tint over the checkerboard, including at intersections.
+BLUE = (86, 164, 255, 128)
+GREEN = (102, 255, 126, 128)
+TEAL = (24, 255, 255, 128)
 
 
 def _text(d, x, y, value, height, color=WHITE, *, anchor="mm", bold=False, digits=False):
@@ -276,7 +279,7 @@ def draw_board(
     top = 178 + 38 * (len(shown) - 1)
     bottom = top + size
     image = Image.new("RGB", (width, bottom + (177 if selected else 118)), "black")
-    d = ImageDraw.Draw(image)
+    d = ImageDraw.Draw(image, "RGBA")
 
     text = partial(_text, d)
     flag = partial(draw_flag, d)
@@ -309,14 +312,14 @@ def draw_board(
     for i, token in enumerate(board.cells):
         row, col = divmod(i, n)
         x, y = left + step * col, top + step * row
-        shade = board.colored and (row + col) % 2
+        shade = (row + col) % 2
+        bounds = (x, y, x + step - 1, y + step - 1)
+        d.rectangle(bounds, fill=CHECKER[shade])
         gray = "#a6a6a6" if shade else "#808080"
         if i in forward or i in reverse:
-            palette = (TEAL if i in reverse else BLUE) if i in forward else GREEN
-            d.rectangle((x, y, x + step, y + step), fill=palette[shade])
-            gray = "#c3c3c3" if shade else "#a6a6a6"
-        elif shade:
-            d.rectangle((x, y, x + step, y + step), fill="#4c4c4c")
+            tint = (TEAL if i in reverse else BLUE) if i in forward else GREEN
+            d.rectangle(bounds, fill=tint)
+            gray = "#d4d4d4" if shade else "#adadad"
         cx, cy = x + step // 2, y + step // 2
         if token == "f" or (token == "." and (board.complete or (witness and witness[i] == "*"))):
             flag(cx, cy, step)
@@ -367,7 +370,7 @@ def draw_board(
             bold=True,
         )
     if selected:
-        legend = ((YELLOW, "选中"), (BLUE[1], "线索范围"), (GREEN[1], "关联线索"), (TEAL[1], "两者重叠"))
+        legend = ((YELLOW, "选中"), (BLUE, "线索范围"), (GREEN, "关联线索"), (TEAL, "两者重叠"))
         for j, (fill, title) in enumerate(legend):
             x, y = 44 + 197 * j, bottom + 130
             d.rectangle((x, y - 13, x + 26, y + 13), fill=fill)
