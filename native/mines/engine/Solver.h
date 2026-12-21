@@ -398,10 +398,11 @@ class ContradictionSolver {
     vector<vector<int>> clueIndexAtCell;
     vector<HistoryMove> history;
     vector<vector<vector<int>>> solutionWitnesses;
+    bool retainWitness = true;
     unsigned long long searchNodes = 0;
 
     void rememberSolution() {
-        if (solutionWitnesses.size() < 256)
+        if (retainWitness && solutionWitnesses.size() < 256)
             solutionWitnesses.push_back(board.getGrid());
     }
 
@@ -1105,7 +1106,8 @@ class ContradictionSolver {
         return false;
     }
 
-    bool hasAnySolution() {
+    bool hasAnySolution(bool saveWitness = true) {
+        retainWitness = saveWitness;
         refreshClueCaches();
 
         vector<SearchCell> order;
@@ -1163,7 +1165,8 @@ class ContradictionSolver {
   public:
     ContradictionSolver(MinesweeperBoard& b) : board(b) {}
 
-    bool hasSolution() { return hasAnySolution(); }
+    // A yes/no feasibility check never needs to copy the completed grid.
+    bool hasSolution() { return hasAnySolution(false); }
 
     // DFS restores the input board on return. Only use a witness produced by
     // this search, never a compatible layout cached for an earlier position.

@@ -106,7 +106,7 @@ def test_game_pair_order_and_progress(tmp_path):
     assert {mines._rule(name) for name in ("CD", "DC", "+cd", "+dc")} == {"+CD"}
     if not (mines.ASSETS / "minevar_judge").exists():
         pytest.skip("native judge is not installed")
-    board = mines.play("42", "1", "V 5x5 9262", "2")
+    board = mines.play("42", "1", "V 5x5", "2")
     active = mines.active_records("42")
     mines.play("42", "1", "example Q", "3")
     assert mines.active_records("42") == active

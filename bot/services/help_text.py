@@ -47,7 +47,8 @@ def group_help_text(config: GroupConfig, *, private: bool=False) -> str:
             '/ranklist - '+('看自己的分数和过题记录' if config.rank_mode=='self' else '看完整排行榜'),
         ])
     if config.mines_enabled and not private:
-        lines.extend(['/mines（/min） - 查看群棋盘，空闲时随机开局，可指定 QM、5x5 或题号',
+        lines.extend(['/mines（/min） - 查看群棋盘，空闲时随机开局，可指定 QM、5x5',
+                      '/min 8H 7D - 多选查看线索范围和关联线索，不和报格混用',
                       '/mines 2B. C4* - 可混报安全格（.）和雷（*），/mines help 查看玩法',
                       "/mines example E'（/min exa E'） - 查看单条规则的正反例",
                       '/mines rank（/min ran） - 查看本群完成榜，超管看跨群总榜'])

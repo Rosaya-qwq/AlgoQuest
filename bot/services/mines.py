@@ -19,14 +19,17 @@ from bot.services.paths import PROJECT_ROOT, runtime_data_dir
 from bot.services.mines_render import Board, coordinate, read_cached, record_label, render, rules_text
 
 ASSETS = PROJECT_ROOT / "build/mines"
+BOARD_STYLE = "resolved-clues-v1"
 _slots = threading.BoundedSemaphore(2)
 _locks = [threading.Lock() for _ in range(64)]
 HELP = """群扫雷 · /mines 简写 /min
 /mines  查看本群当前局。空闲时随机抽规则、边长、题目
 /mines V 或 /mines QM  限定规则，组合可省略 +
-/mines 9314  从同号题中抽一题
 /mines 5x5 或 /mines V 5x5  限定尺寸
-/mines QM 8x8 9314  指定规则、尺寸和题号
+/min 8H 7D  多选看范围，坐标连写，不和报格混用
+蓝色为所选线索的范围，绿色为影响所选空格的线索，重叠处为蓝绿色。
+已完成的线索和问号显示为灰色。选中已标雷或问号格无效果。
+E 和 E' 只高亮自身和四向连续的已知安全格。
 /mines D 3 .  报安全格，也可写 3 D .
 /mines 4 C *  报雷，也可写 C 4 *
 /mines 2B. C4*  混报安全格和雷，也可写 D3 E3 . C4 *
@@ -116,23 +119,30 @@ def _rule(label: str) -> str:
     raise InvalidMove("题库中没有这个规则。")
 
 
-def select_puzzle(rule: str | None = None, size: int | None = None, pid: int | None = None) -> Puzzle:
-    """Choose rule, size, then record uniformly. For a numbered request sample only its matches."""
-    rule = _rule(rule) if rule else None
+def select_puzzle(rule: str | None = None, size: int | None = None) -> Puzzle:
+    """Choose rule, size, then record uniformly from the permitted choices."""
     with _bank() as db:
-        if pid is None:
-            # The installer verifies that each label has all four sizes.
-            if rule is None:
-                rule = db.execute("SELECT rule FROM policies ORDER BY random() LIMIT 1").fetchone()[0]
-            if size is None:
-                size = random.randint(5, 8)
-        filters = {"rule": rule, "size": size, "pid": pid}
-        params = {name: value for name, value in filters.items() if value is not None}
-        where = " AND ".join(f"{key}=:{key}" for key in params)
-        row = db.execute(f"SELECT * FROM puzzles WHERE {where} ORDER BY random() LIMIT 1", params).fetchone()
+        if rule is None:
+            rule = db.execute("SELECT rule FROM policies ORDER BY random() LIMIT 1").fetchone()[0]
+        if size is None:
+            size = random.randint(5, 8)
+        row = db.execute(
+            "SELECT * FROM puzzles WHERE rule=? AND size=? ORDER BY random() LIMIT 1", (rule, size)
+        ).fetchone()
         if row:
             return Puzzle(*row)
-    raise InvalidMove("题库中没有匹配的题，请检查规则、边长和题号。")
+    raise InvalidMove("题库中没有匹配的题，请检查规则和边长。")
+
+
+def load_puzzle(rule: str, size: int, pid: int) -> Puzzle:
+    """Restore a saved record. A chat command never supplies this key."""
+    with _bank() as db:
+        row = db.execute(
+            "SELECT * FROM puzzles WHERE rule=? AND size=? AND pid=?", (rule, size, pid)
+        ).fetchone()
+    if not row:
+        raise InvalidMove("题库中找不到当前局，请先放弃后再开局。")
+    return Puzzle(*row)
 
 
 def judge(
@@ -171,7 +181,12 @@ def judge(
     status, at, layout, state, *cells = response
     target = int(at)
     expected = list(progress)
-    outcomes = {"open": {"board"}, "show": {"board"}, "hint": {"safe", "mine", "none"}}
+    outcomes = {
+        "open": {"board"},
+        "show": {"board"},
+        "hint": {"safe", "mine", "none"},
+        "batch": {"accepted", "rejected"},
+    }
     if status not in outcomes.get(action, {"accepted", "counterexample"}):
         raise RuntimeError("Unexpected mines verdict")
     if status == "accepted":
@@ -187,6 +202,8 @@ def judge(
             raise RuntimeError("Mismatched clue state")
         if actual != "." and (actual == "f") != (p.tokens[i] == "f"):
             raise RuntimeError("Mines progress disagrees with verified layout")
+    if status == "rejected" and target not in claims:
+        raise RuntimeError("Unknown rejected claim")
     if status == "counterexample":
         if (
             target not in claims
@@ -209,7 +226,6 @@ def _opening(puzzle: Puzzle) -> tuple[Puzzle, Result]:
     if not result.board.complete:
         return puzzle, result
 
-    # A fully automatic record is unplayable even if requested by number.
     # Keep the selected rule and size and sample without replacement.
     with _bank() as bank:
         rows = bank.execute(
@@ -224,14 +240,17 @@ def _opening(puzzle: Puzzle) -> tuple[Puzzle, Result]:
     raise InvalidMove("这个规则和尺寸的题都会自动解完，请换个规则或尺寸。")
 
 
+def _index(token: str, n: int) -> int:
+    x, y = ord(token[0]) - 65, int(token[1]) - 1
+    if max(x, y) >= n:
+        raise InvalidMove(f"{token} 超出了 {n}×{n} 棋盘。")
+    return y * n + x
+
+
 def _claims(parts: list[str], n: int, progress: str) -> dict[int, str]:
     claims = {}
     for part in parts:
-        token = part[:2]
-        x, y = ord(token[0]) - 65, int(token[1]) - 1
-        i = y * n + x
-        if max(x, y) >= n:
-            raise InvalidMove(f"{token} 超出了 {n}×{n} 棋盘。")
+        i = _index(part[:2], n)
         if progress[i] != "." or i in claims:
             continue
         claims[i] = "f" if part[2] == "*" else "o"
@@ -259,36 +278,45 @@ def _parse(text: str) -> tuple[str, list[str]]:
         return "example", names
     if text in SUBCOMMANDS:
         return SUBCOMMANDS[text], []
+    raw = text.upper().replace(",", " ")
+    parts = raw.split()
+    if parts and all(re.fullmatch(r"[A-H][1-8]|[1-8][A-H]", part) for part in parts):
+        names = [part if part[0].isalpha() else part[::-1] for part in parts]
+        return "select", list(dict.fromkeys(names))
     if "." in text or "*" in text:
         # A marker applies to the preceding run. Preserve order and duplicates
         # until the board size and already-open squares can be checked.
-        joined = "".join(text.replace(",", " ").upper().split())
+        # A separate marker still applies to the whole group ("A1 B2 .").
+        # An attached marker after a bare selection ("A1 B2.") is ambiguous.
         marked = []
         start = 0
-        for match in re.finditer(r"[.*]", joined):
-            coords = joined[start : match.start()]
+        for match in re.finditer(r"[.*]", raw):
+            group = raw[start : match.start()]
+            words = group.split()
+            coords = "".join(words)
+            if len(coords) > 2 and len(words) > 1 and not group[-1].isspace():
+                raise InvalidMove("选中和报格不能混用。批量报格可写 A1. B2. 或 A1 B2 .")
             if not re.fullmatch(r"(?:[A-H][1-8]|[1-8][A-H])+", coords):
                 raise InvalidMove("每组需要一个或多个坐标，末尾用 . 报安全或 * 报雷。")
             for i in range(0, len(coords), 2):
                 pair = coords[i : i + 2]
                 marked.append((pair if pair[0].isalpha() else pair[::-1]) + match.group())
             start = match.end()
-        if start != len(joined):
-            raise InvalidMove("最后一组坐标缺少末尾的 . 或 *。")
+        if raw[start:].strip():
+            raise InvalidMove("选中和报格不能混用。报格请在末尾加 . 或 *。")
         return "batch", marked
     return "board", text.split()
 
 
-def _selector(args: list[str]) -> tuple[str | None, int | None, int | None]:
+def _selector(args: list[str]) -> tuple[str | None, int | None]:
     fields = list(args)
     rule = _rule(fields.pop(0)) if fields and not fields[0][0].isdecimal() else None
     size = None
     if fields and re.fullmatch(r"([5-8])(?:[xX×]\1)?", fields[0]):
         size = int(fields.pop(0)[0])
-    pid = int(fields.pop(0)) if fields and re.fullmatch("[0-9]{4,5}", fields[0]) else None
     if fields:
-        raise InvalidMove("无法识别参数。指定题目时按规则、边长、题号的顺序填写。")
-    return rule, size, pid
+        raise InvalidMove("开局只能指定规则和边长，例如 /min QM 5x5。")
+    return rule, size
 
 
 @contextmanager
@@ -378,25 +406,30 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
                 claims = _claims(args, size, progress)
                 if not claims:
                     return Reply("提交的格子全部重复。")
+            if action == "select":
+                selected = tuple(_index(token, size) for token in args)
             if selector is not None:
-                cached = read_cached(path, saved)
+                cached = read_cached(path, (BOARD_STYLE, *saved))
                 if cached is not None:
                     return Reply(_resume_text(bool(args)), cached)
-            puzzle = select_puzzle(rule, size, pid)
+            puzzle = load_puzzle(rule, size, pid)
+            if action == "select":
+                board = judge(puzzle, progress, "show").board
+                active = tuple(i for i in selected if board.cells[i] not in {"f", "?"})
+                if not active:
+                    image = read_cached(path, (BOARD_STYLE, *saved)) or render(board)
+                    return Reply("已标雷和问号格没有可选范围。", image)
+                names = "、".join(coordinate(i, size) for i in active)
+                return Reply(f"已选中 {names}", render(board, selected=active), "扫雷范围")
         if not saved or action == "reset":
             puzzle, result = _opening(puzzle)
         else:
             result = judge(puzzle, progress, "show" if action == "board" else action, claims=claims)
         n = puzzle.size
-        if result.status == "counterexample":
+        if result.status == "rejected":
             cell = coordinate(result.target, n)
             position = next(i for i, part in enumerate(args, 1) if part[:2] == cell)
-            claim, opposite = ("安全格", "是雷") if claims[result.target] == "o" else ("雷", "安全")
-            message = (
-                f"第 {position} 格 {cell} 无法确定为{claim}。图中 {cell} {opposite}，仍符合全部已知线索和规则。"
-                "这是一个反例，整批未落子。用 /mines 查看原局。"
-            )
-            return Reply(message, render(result.board, result.witness, result.target), "扫雷反例")
+            return Reply(f"第 {position} 格 {cell} 有误。")
         if action == "hint":
             if result.status == "none":
                 return Reply("当前没有找到可确定的下一步。")
@@ -436,7 +469,7 @@ def _play(key: str, uid: str, action: str, args: list[str]) -> Reply:
                 accepted=True,
             )
         state = (puzzle.rule, n, puzzle.pid, result.progress)
-        image = render(result.board, cache=path, state=state)
+        image = render(result.board, cache=path, state=(BOARD_STYLE, *state))
         with db:
             db.execute(
                 """INSERT INTO games VALUES(?,?,?,?,?,?,1)

@@ -51,7 +51,7 @@ RULES = {
 
 def rules_text() -> str:
     return (
-        "用 /mines [规则] [尺寸] [题号]，例如 /mines QM 5x5。\n"
+        "用 /mines [规则] [尺寸]，例如 /mines QM 5x5。\n"
         "场地规则默认搭配 V。QM 同时使用 Q 和 M，&Q 叠加 Q 和 #，&'D' 叠加 D' 和 #'。"
         "U 只出现在 +UW 中。? 为无数字的安全格。\n"
         + "\n".join(f"[{key}] {desc}" for key, desc in RULES.items())
@@ -108,6 +108,73 @@ class Board:
         return self.opened + self.mines == self.n**2
 
 
+_AXES = ((-1, 0), (0, 1), (1, 0), (0, -1))
+_NEIGHBORS = tuple((r, c) for r in (-1, 0, 1) for c in (-1, 0, 1) if r or c)
+_KNIGHT = tuple((r, c) for r in (-2, -1, 1, 2) for c in (-2, -1, 1, 2) if abs(r) + abs(c) == 3)
+_CROSS = _AXES + tuple((2 * r, 2 * c) for r, c in _AXES)
+
+
+@dataclass(frozen=True)
+class ClueRange:
+    highlighted: frozenset[int]
+    unresolved: frozenset[int]
+
+
+def clue_ranges(board: Board) -> dict[int, ClueRange]:
+    """Use only the public board to find completed clues and both selection directions."""
+    n = board.n
+    default = labels(board.rule)
+    ranges = {}
+    for i, token in enumerate(board.cells):
+        if token in {".", "f", "?"}:
+            continue
+        tag = token.partition(":")[2]
+        rules = [tag] if tag else default
+        r, c = divmod(i, n)
+        if "E" in rules or "E'" in rules:
+            # The first unknown can extend the line, but is not yet visible.
+            # A flag blocks the ray completely. '?' is confirmed safe.
+            area = {i}
+            unresolved = set()
+            for dr, dc in _AXES:
+                y, x = r + dr, c + dc
+                while 0 <= y < n and 0 <= x < n:
+                    j = y * n + x
+                    if board.cells[j] == "f":
+                        break
+                    if board.cells[j] == ".":
+                        unresolved.add(j)
+                        break
+                    area.add(j)
+                    y += dr
+                    x += dc
+        else:
+            if "K" in rules:
+                offsets = _KNIGHT
+            elif "X'" in rules:
+                offsets = _AXES
+            elif "X" in rules or tag in {"MX", "NX"}:
+                offsets = _CROSS
+            else:
+                offsets = _NEIGHBORS
+            area = {(r + dr) * n + c + dc for dr, dc in offsets if 0 <= r + dr < n and 0 <= c + dc < n}
+            unresolved = {j for j in area if board.cells[j] == "."}
+        ranges[i] = ClueRange(frozenset(area), frozenset(unresolved))
+    return ranges
+
+
+def selection_layers(ranges: dict[int, ClueRange], selected: tuple[int, ...]) -> tuple[set[int], set[int]]:
+    """Repeated coverage within one layer does not change its color."""
+    forward = set()
+    reverse = set()
+    for i, area in ranges.items():
+        if i in selected:
+            forward.update(area.highlighted)
+        if not area.unresolved.isdisjoint(selected):
+            reverse.add(i)
+    return forward, reverse
+
+
 @lru_cache(maxsize=64)
 def _font(size: int, bold: bool, digits: bool):
     if digits:
@@ -120,9 +187,21 @@ def _font(size: int, bold: bool, digits: bool):
     return _load_font(size, bold=bold)
 
 
+@lru_cache(maxsize=4)
+def _question_font(size: int):
+    path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    if path.is_file():
+        return ImageFont.truetype(str(path), size)
+    return _font(size, True, True)
+
+
 WHITE = "#ffffff"
 YELLOW = "#ffff00"
 CYAN = "#62edff"
+# Keep the checkerboard legible on M, N and annotated boards.
+BLUE = ("#143b87", "#345fa2")
+GREEN = ("#145621", "#397839")
+TEAL = ("#00646b", "#238990")
 
 
 def _text(d, x, y, value, height, color=WHITE, *, anchor="mm", bold=False, digits=False):
@@ -181,7 +260,9 @@ def draw_clue(d, cx, cy, step, clue, color, *, wall=False):
         text(cx, cy, clue, step * (0.55 if len(clue) > 1 else 0.65), color, digits=True, bold=True)
 
 
-def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str = "") -> Image.Image:
+def draw_board(
+    board: Board, witness: str = "", target: int = -1, *, hint: str = "", selected: tuple[int, ...] = ()
+) -> Image.Image:
     n = board.n
     step = (700 // n) // 2 * 2
     width = 864
@@ -189,9 +270,12 @@ def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str =
     left = (width - size) // 2
     rules = labels(board.rule)
     shown = visible_rules(board)
+    ranges = clue_ranges(board)
+    selected = tuple(i for i in selected if i in ranges or board.cells[i] == ".")
+    forward, reverse = selection_layers(ranges, selected)
     top = 178 + 38 * (len(shown) - 1)
     bottom = top + size
-    image = Image.new("RGB", (width, bottom + 118), "black")
+    image = Image.new("RGB", (width, bottom + (177 if selected else 118)), "black")
     d = ImageDraw.Draw(image)
 
     text = partial(_text, d)
@@ -226,7 +310,12 @@ def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str =
         row, col = divmod(i, n)
         x, y = left + step * col, top + step * row
         shade = board.colored and (row + col) % 2
-        if shade:
+        gray = "#a6a6a6" if shade else "#808080"
+        if i in forward or i in reverse:
+            palette = (TEAL if i in reverse else BLUE) if i in forward else GREEN
+            d.rectangle((x, y, x + step, y + step), fill=palette[shade])
+            gray = "#c3c3c3" if shade else "#a6a6a6"
+        elif shade:
             d.rectangle((x, y, x + step, y + step), fill="#4c4c4c")
         cx, cy = x + step // 2, y + step // 2
         if token == "f" or (token == "." and (board.complete or (witness and witness[i] == "*"))):
@@ -236,14 +325,21 @@ def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str =
                 radius = step // 10
                 d.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=CYAN)
         elif token == "?":
-            text(cx, cy, "?", 0.63 * step, "#a6a6a6" if shade else "#808080", digits=True)
+            d.text((cx, cy), "?", font=_question_font(round(0.62 * step)), fill=gray, anchor="mm")
         else:
             clue, _, tag = token.partition(":")
-            color = ("#a6a6a6" if shade else "#808080") if board.complete else WHITE
+            color = gray if board.complete or not ranges[i].unresolved else WHITE
             if tag:
                 text(x + step - 6, y + step - 6, tag, 0.227 * step, color, anchor="rb", digits=True)
                 cy -= int(step * 0.05)
             draw_clue(d, cx, cy, step, clue, color, wall=tag == "W" or "W" in rules)
+        if i in selected:
+            # Corner brackets leave room for the tag in the lower right.
+            for dx, dy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+                px = x + (4 if dx > 0 else step - 4)
+                py = y + (4 if dy > 0 else step - 4)
+                arm = step // 5
+                d.line([(px + dx * arm, py), (px, py), (px, py + dy * arm)], fill=YELLOW, width=4)
         if i == target:
             if hint:
                 color = "#706725" if shade else "#383300"
@@ -270,6 +366,12 @@ def draw_board(board: Board, witness: str = "", target: int = -1, *, hint: str =
             anchor="rm",
             bold=True,
         )
+    if selected:
+        legend = ((YELLOW, "选中"), (BLUE[1], "线索范围"), (GREEN[1], "关联线索"), (TEAL[1], "两者重叠"))
+        for j, (fill, title) in enumerate(legend):
+            x, y = 44 + 197 * j, bottom + 130
+            d.rectangle((x, y - 13, x + 26, y + 13), fill=fill)
+            text(x + 40, y, title, 26, anchor="lm", bold=True)
     return image
 
 
@@ -298,14 +400,15 @@ def render(
     target: int = -1,
     *,
     hint: str = "",
+    selected: tuple[int, ...] = (),
     cache: Path | None = None,
     state: tuple | None = None,
 ) -> bytes:
     # A group's current board owns one stable filename. Overlays and finished
     # games only travel as bytes, so a later move cannot replace a pending reply.
-    if cache is not None and (state is None or witness or hint or board.complete):
+    if cache is not None and (state is None or witness or hint or selected or board.complete):
         raise ValueError("Only active positions may be cached")
-    with draw_board(board, witness, target, hint=hint) as image:
+    with draw_board(board, witness, target, hint=hint, selected=selected) as image:
         return png_bytes(image, cache, state)
 
 

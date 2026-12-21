@@ -31,6 +31,16 @@ def local():
         pytest.skip("Build local assets with scripts/build_mines.py to run native integration tests")
 
 
+@pytest.fixture
+def fixed(local, monkeypatch):
+    """Pin only the bank draw, without exposing puzzle IDs in chat."""
+
+    def pin(pid):
+        monkeypatch.setattr(mines, "select_puzzle", lambda rule, size: mines.load_puzzle(rule, size, pid))
+
+    return pin
+
+
 def test_switches_are_independent_and_copyable():
     group = SimpleNamespace(group_id=10, user_id=20)
     private = SimpleNamespace(message_type="private", user_id=20)
@@ -67,7 +77,7 @@ def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
 
     def mock_play(*params):
         calls.append(params)
-        return mines.Reply("反例", b"proof", "扫雷反例")
+        return mines.Reply("已选中 A1", b"board", "扫雷范围")
 
     real_play = mines.play
     monkeypatch.setattr(mines, "play", mock_play)
@@ -77,19 +87,21 @@ def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
     for enabled in (False, True):
         cfg.set_group_config(1, cfg.GroupConfig(mines_enabled=enabled))
         with pytest.raises(FinishedException):
-            asyncio.run(plugin.handle_mines(bot, event, Message("A 1 *")))
+            asyncio.run(plugin.handle_mines(bot, event, Message("A1")))
         assert sent.await_count == len(calls) == int(enabled)
-    assert calls == [("42", "1", "A 1 *", "2")]
+    assert calls == [("42", "1", "A1", "2")]
     segment = sent.call_args.args[0][-1]
     assert (
-        segment.type == "image" and segment.data["file"] == "base64://" + base64.b64encode(b"proof").decode()
+        segment.type == "image" and segment.data["file"] == "base64://" + base64.b64encode(b"board").decode()
     )
-    assert segment.data["summary"] == "扫雷反例"
+    assert segment.data["summary"] == "扫雷范围"
     monkeypatch.setattr(mines, "play", real_play)
     with pytest.raises(FinishedException):
         asyncio.run(plugin.handle_mines(bot, event, Message("example V/Q/E'")))
     assert [s.data["summary"] for s in sent.call_args.args[0] if s.type == "image"] == [
-        "扫雷示例 · V", "扫雷示例 · Q", "扫雷示例 · E'"
+        "扫雷示例 · V",
+        "扫雷示例 · Q",
+        "扫雷示例 · E'",
     ]
     monkeypatch.setattr(plugin, "is_superuser", lambda event: True)
     with pytest.raises(FinishedException):
@@ -101,7 +113,7 @@ def test_plugin_authorization_and_image_segment(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("action,index", [("safe", 0), ("mine", 0), ("safe", 1), ("mine", 1)])
 def test_ambiguous_even_if_the_bank_agrees(local, action, index):
-    puzzle = mines.select_puzzle("V", 5, 9262)
+    puzzle = mines.load_puzzle("V", 5, 9262)
     result = mines.judge(puzzle, puzzle.initial, action, (index,))
     assert result.status == "counterexample" and result.progress == puzzle.initial
     layout = result.witness
@@ -117,8 +129,16 @@ def test_ambiguous_even_if_the_bank_agrees(local, action, index):
             assert sum(layout[k] == "*" for k in neighbors) == int(clue)
 
 
+def test_chat_batch_only_returns_rejected_index(local):
+    p = mines.load_puzzle("V", 5, 9262)
+    for claim in ("o", "f"):
+        result = mines.judge(p, p.initial, "batch", claims={13: "o", 0: claim})
+        assert result.status == "rejected" and result.target == 0
+        assert result.progress == p.initial and not result.witness
+
+
 def test_atomic_moves_flags_and_no_leak_on_failure(local):
-    p = mines.select_puzzle("V", 5, 9262)
+    p = mines.load_puzzle("V", 5, 9262)
     batch = mines.judge(p, p.initial, "safe", (13, 0))
     assert batch.target == 0 and batch.board.cells[13] == "." and batch.progress == p.initial
     flagged = mines.judge(p, p.initial, "mine", (17, 22))
@@ -132,7 +152,7 @@ def test_atomic_moves_flags_and_no_leak_on_failure(local):
 
 def test_annotated_coloring_walls_arrows_and_both_tag_orders(local):
     def board(rule, n, pid):
-        p = mines.select_puzzle(rule, n, pid)
+        p = mines.load_puzzle(mines._rule(rule), n, pid)
         return mines.judge(p, p.initial, "show").board
 
     assert board("+MQ", 5, 8683).rule == "+QM"
@@ -150,7 +170,7 @@ def test_annotated_coloring_walls_arrows_and_both_tag_orders(local):
 
 def test_two_real_records_play_to_completion(local):
     for rule, pid, expected in [("#'", 11179, 11), ("&'D'", 11462, 16)]:
-        puzzle = mines.select_puzzle(rule, 5, pid)
+        puzzle = mines.load_puzzle(rule, 5, pid)
         state = puzzle.initial
         for _ in range(expected):
             hint = mines.judge(puzzle, state, "hint")
@@ -161,22 +181,25 @@ def test_two_real_records_play_to_completion(local):
         assert accepted.board.complete
 
 
-def test_one_live_board_per_group(local, monkeypatch, tmp_path):
+def test_one_live_board_per_group(fixed, monkeypatch, tmp_path):
+    fixed(9262)
+
     def play(command):
         return mines.play("7", "8", command, "99").image
 
     folder = tmp_path / "mines/rendered"
-    original = play("V 5x5 9262")
+    original = play("V 5x5")
     (path,) = folder.glob("*.png")
     assert path.read_bytes() == original
     with monkeypatch.context() as patch:
         patch.setattr(mines_render, "draw_board", lambda *a, **kw: pytest.fail("rendered a cache hit"))
         patch.setattr(mines, "judge", lambda *a, **kw: pytest.fail("re-read the record on a cache hit"))
-        assert play("") == play("QM 8x8") == play("9314") == original
+        assert play("") == play("QM 8x8") == original
     rejected = play("D3 A1 .")
     reverse = play("1 A *")
     hint = play("hint")
-    assert len({original, rejected, reverse, hint}) == 4 and play("") == original
+    assert rejected is None and reverse is None
+    assert hint and hint != original and play("") == original
     assert play("hin") == hint
     with Image.open(BytesIO(hint)) as image:
         targets = [
@@ -194,17 +217,19 @@ def test_one_live_board_per_group(local, monkeypatch, tmp_path):
     assert play("") == original
     changed = play("d 3，3 e .")
     assert changed != original and list(folder.iterdir()) == [path] and path.read_bytes() == changed
-    assert play("V 5 9262") == changed
+    assert play("V 5") == changed
     assert play("res") == original
     assert play("giveup") is None
     assert not list(folder.iterdir()) and play("hint") is None
     assert play("giv") is None and not list(folder.iterdir())
-    assert play("QM 8x8 9314") != original
+    fixed(9314)
+    assert play("QM 8x8") != original
 
 
 @pytest.mark.parametrize("command", ["D 3 .", "3 D .", "D3.", "3d .", "ｄ３．"])
-def test_swap_axes_and_case(local, command):
-    mines.play("7", "8", "V 5 9262", "99")
+def test_swap_axes_and_case(fixed, command):
+    fixed(9262)
+    mines.play("7", "8", "V 5", "99")
     assert "正确" in mines.play("7", "8", command, "99").message
     assert "正确" in mines.play("7", "8", "4 c *", "99").message
 
@@ -212,26 +237,22 @@ def test_swap_axes_and_case(local, command):
 @pytest.mark.parametrize(
     "text,expected",
     [
-        ("V", ("V", None, None)),
-        ("QM", ("+QM", None, None)),
-        ("mq", ("+QM", None, None)),
-        ("5x5", (None, 5, None)),
-        ("5×5", (None, 5, None)),
-        ("v 5X5", ("V", 5, None)),
-        ("9314", (None, None, 9314)),
-        ("QM 9314", ("+QM", None, 9314)),
-        ("QM 8x8 9314", ("+QM", 8, 9314)),
-        ("&'D' 5 11462", ("&'D'", 5, 11462)),
-        ("D'X'", ("+D'X'", None, None)),
+        ("V", ("V", None)),
+        ("QM", ("+QM", None)),
+        ("mq", ("+QM", None)),
+        ("5x5", (None, 5)),
+        ("5×5", (None, 5)),
+        ("v 5X5", ("V", 5)),
+        ("h 8", ("H", 8)),
+        ("&'D' 5", ("&'D'", 5)),
+        ("D'X'", ("+D'X'", None)),
     ],
 )
 def test_selectors(local, text, expected):
     action, args = mines._parse(text)
     assert action == "board" and mines._selector(args) == expected
     puzzle = mines.select_puzzle(*expected)
-    assert all(
-        want is None or want == got for want, got in zip(expected, (puzzle.rule, puzzle.size, puzzle.pid))
-    )
+    assert all(want is None or want == got for want, got in zip(expected, (puzzle.rule, puzzle.size)))
 
 
 def test_giveup_no_roll_random_and_bad_commands(local, monkeypatch, tmp_path):
@@ -257,15 +278,17 @@ def test_giveup_no_roll_random_and_bad_commands(local, monkeypatch, tmp_path):
         patch.setattr(mines, "select_puzzle", lambda *a: pytest.fail("giveup rolled a puzzle"))
         assert "放弃" in play("giveup").message
     assert play("5x5").image
-    assert mines.play("4", "2", "V 5x5 9262", "99").image == mines.play("4", "2", "", "99").image
+    assert mines.play("4", "2", "V 5x5", "99").image == mines.play("4", "2", "", "99").image
     assert len(list((tmp_path / "mines/rendered").glob("*.png"))) == 2
 
 
-def test_isolated_games_invalid_input_and_timeout(local, monkeypatch):
+def test_isolated_games_invalid_input_and_timeout(fixed, monkeypatch):
+    fixed(9262)
+
     def play(msg, group="1", bot="4"):
         return mines.play(bot, group, msg, "99").image
 
-    first = play("V 5 9262")
+    first = play("V 5")
     for args in ({"group": "2"}, {"bot": "5"}):
         assert play("D 3 .", **args) is None
     for command in ["H1 .", "A0 .", "A1; *", "C 9 *"]:
@@ -283,7 +306,9 @@ def test_isolated_games_invalid_input_and_timeout(local, monkeypatch):
     assert play("C4 .") is None
 
 
-def test_cooperative_score_once_per_contributor_per_clear(local, tmp_path):
+def test_cooperative_score_once_per_contributor_per_clear(fixed, tmp_path):
+    fixed(9262)
+
     def play(text, uid="12", group="7"):
         return mines.play("42", group, text, uid)
 
@@ -297,12 +322,12 @@ def test_cooperative_score_once_per_contributor_per_clear(local, tmp_path):
         pytest.fail("The puzzle did not finish")
 
     assert not mines.ranking("42", None)
-    play("V 5x5 9262", "61")
+    play("V 5x5", "61")
     play("C4 *", "11")
     play("reset", "61")
     play("D3 .", "14")
     play("giveup", "61")
-    play("V 5x5 9262", "61")
+    play("V 5x5", "61")
     assert mines.active_records("42") == {"7": "[V]5x5-10-9262"}
     assert not mines.active_records("51")
     play("hint", "64")
@@ -315,7 +340,7 @@ def test_cooperative_score_once_per_contributor_per_clear(local, tmp_path):
     assert not mines.active_records("42")
     assert not list((tmp_path / "mines/rendered").iterdir())
     assert mines.ranking("42", "7") == [(1, "10", 1), (1, "12", 1), (3, "11", 0), (3, "14", 0)]
-    play("V 5x5 9262", "62", "8")
+    play("V 5x5", "62", "8")
     assert "1 人" in finish("8").message
     assert mines.ranking("42", "8") == [(1, "12", 1)]
     assert mines.ranking("42", None) == [(1, "12", 2), (2, "10", 1), (3, "11", 0), (3, "14", 0)]
@@ -325,10 +350,11 @@ def test_cooperative_score_once_per_contributor_per_clear(local, tmp_path):
         assert db.execute("SELECT COUNT(*) FROM games").fetchone() == (0,)
 
 
-def test_same_coordinate_race(local):
+def test_same_coordinate_race(fixed):
+    fixed(9262)
     from concurrent.futures import ThreadPoolExecutor
 
-    mines.play("42", "23", "V 5 9262", "14")
+    mines.play("42", "23", "V 5", "14")
 
     def submit(uid):
         return mines.play("42", "23", "D3 .", uid)
@@ -348,7 +374,8 @@ def test_record_label_and_visible_rules():
         assert mines_render.visible_rules(board) == ["#'", pair]
 
 
-def test_opening_cascades_before_the_only_render_and_reset(local, tmp_path, monkeypatch):
+def test_opening_cascades_before_the_only_render_and_reset(fixed, tmp_path, monkeypatch):
+    fixed(9205)
     # C5=0 opens its neighbours, then D5=1 forces the E4 flag.
     rendered = []
     original = mines.render
@@ -358,7 +385,7 @@ def test_opening_cascades_before_the_only_render_and_reset(local, tmp_path, monk
         return original(board, *args, **kwargs)
 
     monkeypatch.setattr(mines, "render", track)
-    first = mines.play("42", "8", "V 5x5 9205", "11")
+    first = mines.play("42", "8", "V 5x5", "11")
     assert first.image and not first.extra_images and not first.accepted
     (board,) = rendered
     assert board.cells[22:24] == ("0", "1") and board.cells[19] == "f"
@@ -390,7 +417,8 @@ def test_opening_preserves_ambiguous_clues_and_is_idempotent(local):
 
 
 @pytest.mark.parametrize("playable", [True, False])
-def test_skip_fully_automatic_opening_without_publishing_or_scoring(local, tmp_path, monkeypatch, playable):
+def test_skip_fully_automatic_opening_without_publishing_or_scoring(fixed, tmp_path, monkeypatch, playable):
+    fixed(1234)
     import sqlite3
     from contextlib import closing
 
@@ -400,7 +428,7 @@ def test_skip_fully_automatic_opening_without_publishing_or_scoring(local, tmp_p
         ("V", 5, 1235, 15, "OoQQQ" + "QQQQQ" + "f" * 15, False),
     ]
     if playable:
-        p = mines.select_puzzle("V", 5, 9205)
+        p = mines.load_puzzle("V", 5, 9205)
         rows.append((p.rule, p.size, p.pid, p.mines, p.tokens, p.colored))
     with closing(sqlite3.connect(bank)) as db:
         db.execute("CREATE TABLE policies(rule TEXT)")
@@ -420,13 +448,13 @@ def test_skip_fully_automatic_opening_without_publishing_or_scoring(local, tmp_p
 
     monkeypatch.setattr(mines, "render", track)
     if playable:
-        reply = mines.play("42", "8", "V 5 1234", "11")
+        reply = mines.play("42", "8", "V 5", "11")
         assert not reply.accepted and reply.image and rendered == [9205]
         assert "通关" not in reply.message and "1234" not in reply.message
         assert mines.active_records("42")["8"].endswith("-9205")
     else:
         with pytest.raises(mines.InvalidMove, match="自动解完"):
-            mines.play("42", "8", "V 5 1234", "11")
+            mines.play("42", "8", "V 5", "11")
         assert not rendered and not mines.active_records("42")
     assert len(list(tmp_path.rglob("*.png"))) == int(playable)
     assert not mines.ranking("42", None)
@@ -434,8 +462,9 @@ def test_skip_fully_automatic_opening_without_publishing_or_scoring(local, tmp_p
         assert not db.execute("SELECT * FROM contributors").fetchall()
 
 
-def test_opening_already_resolves_previously_reported_pair(local):
-    mines.play("42", "8", "V 8x8 10071", "11")
+def test_opening_already_resolves_previously_reported_pair(fixed):
+    fixed(10071)
+    mines.play("42", "8", "V 8x8", "11")
     with mines._games() as db:
         (state,) = db.execute("SELECT progress FROM games").fetchone()
         assert state == "ffo.....oof.....oof.....off.....ff..........o......o.....o...o.."
@@ -444,8 +473,9 @@ def test_opening_already_resolves_previously_reported_pair(local):
 
 
 @pytest.mark.parametrize("cmd", ["4B. E2*", "B 4 . 2 e *", "４Ｂ．，Ｅ２＊", "4B.E2*", "E2* B4."])
-def test_mixed_submission_cascades_and_caches_once(local, tmp_path, cmd):
-    mines.play("42", "8", "M 5x5 7118", "11")
+def test_mixed_submission_cascades_and_caches_once(fixed, tmp_path, cmd):
+    fixed(7118)
+    mines.play("42", "8", "M 5x5", "11")
     reply = mines.play("42", "8", cmd, "12")
     assert reply.accepted and "翻开 1 格，标雷 1 格" in reply.message
     assert "自动翻开 1 格，自动标雷 3 格" in reply.message
@@ -462,36 +492,41 @@ def test_mixed_submission_cascades_and_caches_once(local, tmp_path, cmd):
 @pytest.mark.parametrize(
     "cmd,detail",
     [
-        ("D3. A1* E3.", "第 2 格 A1 无法确定为雷"),
-        ("C4* 1A. B1*", "第 2 格 A1 无法确定为安全"),
-        ("D3 E3 . C4 C5 * C3.", "第 5 格 C3 无法确定为安全"),
-        ("A1* D3.", "第 1 格 A1 无法确定为雷"),
-        ("D1* D3. 3D* A1* 1A.", "第 4 格 A1 无法确定为雷"),
+        ("D3. A1* E3.", "第 2 格 A1 有误。"),
+        ("C4* 1A. B1*", "第 2 格 A1 有误。"),
+        ("D3 E3 . C4 C5 * C3.", "第 5 格 C3 有误。"),
+        ("A1* D3.", "第 1 格 A1 有误。"),
+        ("D1* D3. 3D* A1* 1A.", "第 4 格 A1 有误。"),
     ],
 )
-def test_first_unprovable_claim_is_identified_without_updating(local, cmd, detail):
-    original = mines.play("42", "7", "V 5x5 9262", "21").image
-    reply = mines.play("42", "7", cmd, "22")
-    assert detail in reply.message and not reply.accepted
-    assert reply.summary == "扫雷反例" and reply.image != original
+def test_first_unprovable_claim_is_identified_without_updating(fixed, cmd, detail, monkeypatch):
+    fixed(9262)
+    original = mines.play("42", "7", "V 5x5", "21").image
+    with monkeypatch.context() as patch:
+        patch.setattr(mines, "render", lambda *a, **kw: pytest.fail("rendered a rejected claim"))
+        reply = mines.play("42", "7", cmd, "22")
+    assert reply == mines.Reply(detail)
     assert mines.play("42", "7", "", "21").image == original
     assert not mines.ranking("42", None)
 
 
 @pytest.mark.parametrize("cmd", ["D3 E3*.", "B2. C4", "D3 . *", "D3. 1F*", "D1* 1F."])
-def test_reject_bad_mixed_submission(local, cmd):
-    original = mines.play("42", "7", "V 5x5 9262", "21").image
+def test_reject_bad_mixed_submission(fixed, cmd):
+    fixed(9262)
+    original = mines.play("42", "7", "V 5x5", "21").image
     with pytest.raises(mines.InvalidMove) as err:
         mines.play("42", "7", cmd, "22")
     assert len(str(err.value).splitlines()) == 1 and mines.HELP not in str(err.value)
     assert mines.play("42", "7", "", "21").image == original
 
 
-def test_cascade_stops_at_nontrivial_step_and_awards_once(local, tmp_path):
+def test_cascade_stops_at_nontrivial_step_and_awards_once(fixed, tmp_path):
+    fixed(9262)
+
     def play(text, uid):
         return mines.play("42", "7", text, uid)
 
-    play("V 5x5 9262", "21")
+    play("V 5x5", "21")
     for cmd in ["D3 E3 . C4 C5 *", "C3.", "D4.", "C2."]:
         reply = play(cmd, "22")
         assert reply.accepted and "通关" not in reply.message
@@ -530,11 +565,13 @@ def test_weighted_clue_and_ambiguous_zero(local):
     assert all(result.progress[i] == "." for i in [18, 19, 23])
 
 
-def test_ignore_repeated_cells_without_skipping_new_claims(local):
+def test_ignore_repeated_cells_without_skipping_new_claims(fixed):
+    fixed(9262)
+
     def play(text, user="11"):
         return mines.play("42", "7", text, user)
 
-    play("V 5x5 9262")
+    play("V 5x5")
     first = play("D1* D3 3D . D3*")
     assert first.accepted and "翻开 1 格，标雷 0 格" in first.message
     second = play("3D* C4* 4C. E3. 3E.", "12")
@@ -543,12 +580,14 @@ def test_ignore_repeated_cells_without_skipping_new_claims(local):
     assert mines.ranking("42", "7") == [(1, "11", 0), (1, "12", 0)]
 
 
-def test_all_repeated_is_text_only_and_does_not_touch_the_board(local, monkeypatch, tmp_path):
-    mines.play("42", "7", "V 5x5 9262", "11")
+def test_all_repeated_is_text_only_and_does_not_touch_the_board(fixed, monkeypatch, tmp_path):
+    fixed(9262)
+    mines.play("42", "7", "V 5x5", "11")
     original = mines.play("42", "7", "D3. C4*", "11")
     assert original.accepted
     (path,) = (tmp_path / "mines/rendered").glob("*.png")
     with monkeypatch.context() as patch:
+
         def unexpected(*args, **kwargs):
             pytest.fail("A duplicate-only message must not load, judge or draw the puzzle")
 
@@ -561,7 +600,7 @@ def test_all_repeated_is_text_only_and_does_not_touch_the_board(local, monkeypat
 
 
 def test_real_multiple_one_opens_only_forced_neighbors(local):
-    p = mines.select_puzzle("M", 5, 7118)
+    p = mines.load_puzzle("M", 5, 7118)
     result = mines.judge(p, p.initial, "batch", claims={17: "o"})
     assert result.board.cells[17] == "1"  # C4
     assert all(result.progress[i] == "o" for i in [11, 13, 21, 23])  # B3 D3 B5 D5
@@ -599,3 +638,130 @@ def test_automatic_moves_do_not_combine_clues_or_field_constraints(local):
     result = mines.judge(p, "ff" + p.initial[2:], "batch", claims={23: "f"})
     assert result.progress[2] == "."
     assert mines.judge(p, result.progress, "safe", (2,)).status == "accepted"
+
+
+@pytest.mark.parametrize("command", ["9314", "V 9262", "5x5 9262", "QM 8x8 9314", "V 5 9262"])
+def test_no_player_puzzle_id_lookup(fixed, command, monkeypatch):
+    def forbidden(*args):
+        pytest.fail("A numbered request must not draw or restore a record")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mines, "select_puzzle", forbidden)
+        patch.setattr(mines, "load_puzzle", forbidden)
+        with pytest.raises(mines.InvalidMove, match="规则和边长"):
+            mines.play("42", "8", command, "11")
+    assert not mines.active_records("42")
+    fixed(9262)
+    original = mines.play("42", "8", "V 5x5", "11")
+    with pytest.raises(mines.InvalidMove):
+        mines.play("42", "8", command, "11")
+    assert mines.play("42", "8", "", "11").image == original.image
+
+
+def test_selections_are_read_only_and_keep_the_original_cached(fixed, tmp_path):
+    fixed(10071)
+
+    def play(command):
+        return mines.play("42", "8", command, "11")
+
+    assert "还没有" in play("8H 7D").message
+    board = play("V 8")
+    (path,) = (tmp_path / "mines/rendered").glob("*.png")
+    with mines._games() as db:
+        before = db.execute("SELECT * FROM games").fetchall()
+    selected = play("8H 7D")
+    assert selected.image and selected.image != board.image and not selected.accepted
+    assert play("ｈ８，D7 H8 7d").image == selected.image
+    assert play("H8 7D A1").image == selected.image  # A1 is a flag
+    assert play("1A").image == board.image
+    assert play("E7").image != play("D7").image
+    with Image.open(BytesIO(play("8H 7D E7").image)) as image:
+        # C6 is covered by D7, F8 constrains E7, E6 does both.
+        for cell, color in [("C6", mines_render.BLUE), ("F8", mines_render.GREEN), ("E6", mines_render.TEAL)]:
+            row, col = divmod(mines._index(cell, 8), 8)
+            rgb = image.getpixel((88 + 86 * col + 12, 178 + 86 * row + 12))
+            assert rgb == tuple(bytes.fromhex(color[0][1:]))
+        assert image.getpixel((88 + 86 * 7 + 4, 178 + 86 * 7 + 4)) == (255, 255, 0)
+    assert play("").image == path.read_bytes() == board.image
+    assert list(tmp_path.rglob("*.png")) == [path]
+    with mines._games() as db:
+        assert db.execute("SELECT * FROM games").fetchall() == before
+        assert not db.execute("SELECT * FROM contributors").fetchall()
+    assert not mines.ranking("42", None)
+
+
+def test_selecting_question_marks_and_bad_inputs(fixed):
+    fixed(9262)
+
+    def play(command):
+        return mines.play("42", "8", command, "11")
+
+    original = play("V 5")
+    assert play("A2").image == original.image  # given '?'
+    assert play("A2 D3").image == play("D3").image
+    for cmd in ("D3. C4", "D3 C4*", "D3 C4. B2*", "4C* 3D", "A1 8H", "D3 H9"):
+        with pytest.raises(mines.InvalidMove):
+            play(cmd)
+        assert play("").image == original.image
+    assert not mines.ranking("42", "8")
+    # The explicitly grouped syntax is still a batch, not a selection.
+    assert play("D3 E3 . C4 *").accepted
+
+
+@pytest.mark.parametrize(
+    "rule,token,expected",
+    [
+        ("+CD", "2", {6, 7, 8, 11, 13, 16, 17, 18}),
+        ("+MN", "1", {6, 7, 8, 11, 13, 16, 17, 18}),
+        ("W", "12", {6, 7, 8, 11, 13, 16, 17, 18}),
+        ("+MX", "1", {2, 7, 10, 11, 13, 14, 17, 22}),
+        ("+NX", "1", {2, 7, 10, 11, 13, 14, 17, 22}),
+        ("+QX'", "2", {7, 11, 13, 17}),
+        ("+BK", "3", {1, 3, 5, 9, 15, 19, 21, 23}),
+        ("#", "3:X", {2, 7, 10, 11, 13, 14, 17, 22}),
+        ("#'", "1:NX", {2, 7, 10, 11, 13, 14, 17, 22}),
+        ("&'D'", "3:MX", {2, 7, 10, 11, 13, 14, 17, 22}),
+        ("&'T", "2:K", {1, 3, 5, 9, 15, 19, 21, 23}),
+    ],
+)
+def test_selected_ranges_follow_the_individual_clue(rule, token, expected):
+    board = mines_render.Board(rule, 5, 1, 8, True, (".",) * 12 + (token,) + (".",) * 12)
+    ranges = mines_render.clue_ranges(board)
+    assert ranges[12].highlighted == ranges[12].unresolved == expected
+    assert mines_render.selection_layers(ranges, (12,)) == (expected, set())
+    for i in range(25):
+        if i != 12:
+            assert mines_render.selection_layers(ranges, (i,)) == (set(), {12} if i in expected else set())
+
+
+@pytest.mark.parametrize("rule,token", [("E", "7"), ("E'", "H1"), ("+QE", "7"), ("#'", "H1:E'")])
+def test_sight_stops_before_blank_and_flag(rule, token):
+    # 7??.* highlights exactly 7??. In reverse the first unknown can extend the line.
+    cells = (token, "?", "?", ".", "f") + ("?",) * 20
+    board = mines_render.Board(rule, 5, 1, 2, False, cells)
+    area = mines_render.clue_ranges(board)[0]
+    assert area.highlighted == {0, 1, 2, 5, 10, 15, 20}
+    assert area.unresolved == {3}
+    assert mines_render.selection_layers({0: area}, (3,)) == (set(), {0})
+    cells = (token, "?", "f", ".", "?", ".", "?", "?", "?", "?") + (".",) * 15
+    board = mines_render.Board(rule, 5, 1, 7, False, cells)
+    area = mines_render.clue_ranges(board)[0]
+    assert area.highlighted == {0, 1}
+    assert area.unresolved == {5}
+    assert mines_render.selection_layers({0: area}, (3, 10)) == (set(), set())
+
+
+def test_render_grays_only_resolved_clues_and_questions(tmp_path):
+    cells = ("1", "f", ".", ".", "2", "?", "?") + (".",) * 18
+    board = mines_render.Board("V", 5, 0, 8, False, cells)
+    with mines_render.draw_board(board) as image:
+
+        def brightest(i):
+            x, y = 82 + 140 * (i % 5), 178 + 140 * (i // 5)
+            return image.crop((x + 10, y + 10, x + 130, y + 130)).getextrema()[0][1]
+
+        assert brightest(0) == brightest(5) == 128
+        assert brightest(4) == 255
+    assert mines_render.render(board, selected=(1, 5)) == mines_render.render(board)
+    with pytest.raises(ValueError):
+        mines_render.render(board, selected=(4,), cache=tmp_path / "selection.png", state=("bad",))

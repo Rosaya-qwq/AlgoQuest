@@ -58,7 +58,7 @@ int main(int argc, char** argv) try {
         else if (progress[i] != '.') throw std::invalid_argument("invalid progress");
     }
     // Verify that the current premises are satisfiable before testing a claim.
-    // Keep the witness separate from the position passed to counterexample().
+    // Keep the known layout separate from the visible position used for claims.
     auto known = board;
     for (int i = 0; i < n*n; ++i)
         if (progress[i] == '.') known.setCell(i/n,i%n,rec.cells[i] == 'f' ? MINE : SAFE_UNKNOWN);
@@ -98,12 +98,17 @@ int main(int argc, char** argv) try {
         status = "accepted";
         // Never use a new clue or another claim to justify this batch.
         for (auto [i, kind] : claims) {
-            if (auto witness = counterexample(board,i,kind == 'f')) {
+            if (action == "batch") {
+                if (!canRefute(board,i,kind == 'f')) continue;
+                status = "rejected";
+            } else {
+                auto witness = counterexample(board,i,kind == 'f');
+                if (!witness) continue;
                 status = "counterexample";
-                target = i;
                 layout = *witness;
-                break;
             }
+            target = i;
+            break;
         }
         if (status == "accepted") apply(requested);
     } else if (action == "hint") {
@@ -122,7 +127,7 @@ int main(int argc, char** argv) try {
         if (!mine || !moves.mines.empty()) {
             auto [r,c] = (mine ? moves.mines : moves.safeCells).front();
             target = r*n+c;
-            if (mine != (rec.cells[target] == 'f') || counterexample(board,target,mine))
+            if (mine != (rec.cells[target] == 'f') || canRefute(board,target,mine))
                 throw std::logic_error("unproven hint");
             status = mine ? "mine" : "safe";
         }
