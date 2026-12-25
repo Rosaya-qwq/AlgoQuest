@@ -4,6 +4,7 @@ ALIASES = {
     'configuration': {'conf', 'config'}, 'current': {'cur'}, 'giveup': {'giv'},
     'submit': {'sub'}, 'pass': {'pas'}, 'ranklist': {'ran', 'rank'},
     'mines': {'min'}, 'emoji': {'emo'}, 'star': {'sta'}, 'contest': {'cont'}, 'rating': {'rat'},
+    'search': {'sea'},
     'queue': {'que'}, 'delete': {'del'}, 'remove': {'rem'}, 'add': set(), 'set': set(),
 }
 

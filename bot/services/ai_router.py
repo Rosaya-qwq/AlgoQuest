@@ -33,14 +33,14 @@ def model_used(default: str = "") -> str:
 
 
 def model_for_task(kind: str,profile: str='practice') -> str:
-    base=os.getenv('GPT_MODEL','').strip() or 'gpt-6.1-sol'
+    base=os.getenv('GPT_MODEL','').strip() or 'gpt-6.3-astra'
     if kind=='judge' and profile=='contest':
         return os.getenv('GPT_CONTEST_MODEL','').strip() or base
     return base
 
 
 def effort_for_task(kind: str,profile: str='practice') -> str:
-    base=os.getenv('GPT_REASONING_EFFORT','medium').strip() or 'medium'
+    base=os.getenv('GPT_REASONING_EFFORT','xhigh').strip() or 'xhigh'
     key='GPT_CONTEST_REASONING_EFFORT' if kind=='judge' and profile=='contest' else {'judge':'GPT_JUDGE_REASONING_EFFORT','solution':'GPT_SOLUTION_REASONING_EFFORT'}.get(kind)
     return (os.getenv(key,'').strip() or base) if key else base
 
@@ -255,7 +255,7 @@ class CodexRPC:
         return parse_quota(result, minimum=_number("GPT_MIN_REMAINING_PERCENT", 10, 0, 100),
                            limit_id=os.getenv("GPT_QUOTA_LIMIT_ID", "codex").strip() or "codex")
 
-    async def complete(self, *, system: str, prompt: str, json_output: bool, model: str, effort: str) -> str:
+    async def complete(self, *, system: str, prompt: str, json_output: bool, model: str, effort: str, images: tuple[str, ...] = ()) -> str:
         self.stage = 'thread_start'
         thread = await self.request("thread/start", {
             "model": model, "modelProvider": "openai", "ephemeral": True,
@@ -267,7 +267,7 @@ class CodexRPC:
         thread_id = thread["thread"]["id"]
         self.stage = 'turn_start'
         turn = await self.request("turn/start", {
-            "threadId": thread_id, "input": [{"type": "text", "text": prompt}],
+            "threadId": thread_id, "input": [{"type": "text", "text": prompt}, *({"type":"image","url":url} for url in images)],
             "effort": effort, "summary": "none", "serviceTierForTurn": "default",
         })
         turn_id = turn["turn"]["id"]
@@ -313,7 +313,9 @@ async def subscription_quota() -> Quota:
 
 async def route_completion(*, kind: str, system: str, prompt: str,
                            fallback: Callable[[], Awaitable[str]], json_output: bool = False,
-                           profile: str = 'practice') -> str:
+                           profile: str = 'practice', images: tuple[str, ...] = ()) -> str:
+    if images and kind != 'search':
+        raise ValueError('Image attachments are only enabled for search requests.')
     async def use_deepseek():
         result = await fallback()
         _MODEL_USED.set('deepseek-flash' if kind=='judge' and profile=='contest' else os.getenv("DEEPSEEK_MODEL", "").strip() or "deepseek-flash")
@@ -337,6 +339,7 @@ async def route_completion(*, kind: str, system: str, prompt: str,
                             system=system, prompt=prompt, json_output=json_output,
                             model=model_for_task(kind,profile),
                             effort=effort_for_task(kind,profile),
+                            **({'images':images} if images else {}),
                         )
                         _MODEL_USED.set(model_for_task(kind,profile))
                         logger.info(f"AI route {kind}: GPT subscription ({loop.time()-started:.1f}s)")

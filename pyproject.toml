@@ -38,6 +38,7 @@ plugins = [
     "bot.plugins.emoji_reaction",
     "bot.plugins.stars",
     "bot.plugins.mines",
+    "bot.plugins.web_search",
 ]
 plugin_dirs = []
 builtin_plugins = []

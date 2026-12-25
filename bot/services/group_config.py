@@ -24,6 +24,7 @@ class GroupConfig:
     giveup_count: int = 2
     emoji_enabled: bool = False
     mines_enabled: bool = False
+    search_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class InitConfigArgs:
     giveup_count: int
     emoji_enabled: bool
     mines_enabled: bool
+    search_enabled: bool
 
 
 DEFAULT_GROUP_CONFIG = GroupConfig()
@@ -69,7 +71,7 @@ def group_bot_enabled(group_id: str | int | None) -> bool:
     if not group_config_exists(group_id):
         return False
     config = get_group_config(group_id)
-    return config.algo_enabled or config.emoji_enabled or config.mines_enabled
+    return config.algo_enabled or config.emoji_enabled or config.mines_enabled or config.search_enabled
 
 
 def set_group_config(group_id: str | int, config: GroupConfig) -> None:
@@ -116,7 +118,7 @@ def get_private_config(user_id: str | int | None) -> GroupConfig:
 def _private_config(raw: Any) -> GroupConfig:
     if not isinstance(raw, dict):
         return DEFAULT_PRIVATE_CONFIG
-    if any(key in raw and not isinstance(raw[key], bool) for key in ("algo_enabled", "emoji_enabled", "mines_enabled")):
+    if any(key in raw and not isinstance(raw[key], bool) for key in ("algo_enabled", "emoji_enabled", "mines_enabled", "search_enabled")):
         return DEFAULT_PRIVATE_CONFIG
     return _normalize_group_config({**raw, "mines_enabled": False}, default=DEFAULT_PRIVATE_CONFIG)
 
@@ -172,7 +174,7 @@ def set_config_for_event(event: Event, config: GroupConfig) -> None:
 
 def bot_enabled_for_event(event: Event) -> bool:
     config = config_for_event(event)
-    return config.algo_enabled or config.emoji_enabled or config.mines_enabled
+    return config.algo_enabled or config.emoji_enabled or config.mines_enabled or config.search_enabled
 
 
 def conversation_key(event: Event) -> str:
@@ -185,7 +187,7 @@ def conversation_key(event: Event) -> str:
 
 def parse_init_config_args(text: str, *, base: GroupConfig | None = None) -> InitConfigArgs | None:
     tokens = text.split()
-    if not 1 <= len(tokens) <= 5:
+    if not 1 <= len(tokens) <= 6:
         return None
 
     parsed: dict[str, str] = {}
@@ -199,7 +201,7 @@ def parse_init_config_args(text: str, *, base: GroupConfig | None = None) -> Ini
             return None
         parsed[key] = value
 
-    if not set(parsed) <= {"algo", "rank", "giveup", "emoji", "mines"}:
+    if not set(parsed) <= {"algo", "rank", "giveup", "emoji", "mines", "search"}:
         return None
 
     current = base or DEFAULT_GROUP_CONFIG
@@ -208,7 +210,8 @@ def parse_init_config_args(text: str, *, base: GroupConfig | None = None) -> Ini
     rank = parsed.get("rank", current.rank_mode)
     giveup = parsed.get("giveup", str(current.giveup_count))
     mines = _parse_enabled(parsed.get("mines", _format_enabled(current.mines_enabled)))
-    if mines is None or algo is None or emoji is None or rank not in {"self", "all"}:
+    search = _parse_enabled(parsed.get('search',_format_enabled(current.search_enabled)))
+    if mines is None or algo is None or emoji is None or search is None or rank not in {"self", "all"}:
         return None
     if not re.fullmatch(r"\d{1,3}", giveup):
         return None
@@ -222,6 +225,7 @@ def parse_init_config_args(text: str, *, base: GroupConfig | None = None) -> Ini
         giveup_count=giveup_count,
         emoji_enabled=emoji,
         mines_enabled=mines,
+        search_enabled=search,
     )
 
 
@@ -232,6 +236,7 @@ def init_args_to_config(args: InitConfigArgs) -> GroupConfig:
         giveup_count=args.giveup_count,
         emoji_enabled=args.emoji_enabled,
         mines_enabled=args.mines_enabled,
+        search_enabled=args.search_enabled,
     )
 
 
@@ -242,6 +247,7 @@ def format_group_config(group_id: str | int | None, config: GroupConfig) -> str:
         f"giveup:{config.giveup_count} "
         f"emoji:{_format_enabled(config.emoji_enabled)}"
         + (f" mines:{_format_enabled(config.mines_enabled)}" if group_id is not None else "")
+        + f" search:{_format_enabled(config.search_enabled)}"
     )
 
 
@@ -255,6 +261,10 @@ def emoji_enabled_for_event(event: Event) -> bool:
 
 def mines_enabled_for_event(event: Event) -> bool:
     return group_id_from_event(event) is not None and config_for_event(event).mines_enabled
+
+
+def search_enabled_for_event(event: Event) -> bool:
+    return config_for_event(event).search_enabled
 
 
 def rank_mode_for_event(event: Event) -> RankMode:
@@ -292,6 +302,7 @@ def _normalize_group_config(raw: Any, *, default: GroupConfig = DEFAULT_GROUP_CO
         giveup_count=giveup_count,
         emoji_enabled=bool(raw.get("emoji_enabled", default.emoji_enabled)),
         mines_enabled=raw.get("mines_enabled", default.mines_enabled) is True,
+        search_enabled=raw.get('search_enabled', default.search_enabled) is True,
     )
 
 

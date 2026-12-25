@@ -281,9 +281,44 @@ def test_task_specific_61_model_and_reasoning_reaches_codex(gpt,monkeypatch,kind
     assert ai.model_for_task(kind,profile)==expected_model
 
 
-def test_default_model_is_sol_for_all_tasks(monkeypatch):
+def test_default_model_and_effort_are_astra63_xhigh_for_all_tasks(monkeypatch):
     monkeypatch.delenv('GPT_MODEL',raising=False)
     monkeypatch.delenv('GPT_CONTEST_MODEL',raising=False)
-    for kind in ['judge','solution','translation','difficulty']:
+    for key in ['GPT_REASONING_EFFORT','GPT_CONTEST_REASONING_EFFORT','GPT_JUDGE_REASONING_EFFORT','GPT_SOLUTION_REASONING_EFFORT']:
+        monkeypatch.delenv(key,raising=False)
+    for kind in ['judge','solution','translation','difficulty','search']:
         for profile in ['practice','contest']:
-            assert ai.model_for_task(kind,profile)=='gpt-6.1-sol'
+            assert ai.model_for_task(kind,profile)=='gpt-6.3-astra'
+            assert ai.effort_for_task(kind,profile)=='xhigh'
+
+
+def test_search_attaches_images_without_enabling_codex_local_or_web_tools():
+    rpc=ai.CodexRPC();rpc.workspace=SimpleNamespace(name='/tmp/isolated')
+    rpc.request=AsyncMock(side_effect=[{'thread':{'id':'t'}},{'turn':{'id':'u'}}])
+    rpc.events=[
+        {'method':'item/completed','params':{'threadId':'t','item':{'id':'final','type':'agentMessage','text':'{"answer":"found"}'}}},
+        {'method':'turn/completed','params':{'threadId':'t','turn':{'id':'u','status':'completed'}}},
+    ]
+    assert asyncio.run(rpc.complete(system='policy',prompt='question',json_output=True,model='gpt-6.3-astra',effort='xhigh',images=('data:image/jpeg;base64,AAAA',)))=='{"answer":"found"}'
+    thread=rpc.request.call_args_list[0].args[1]
+    assert thread['sandbox']=='read-only' and '不执行命令' in thread['baseInstructions']
+    assert rpc.request.call_args_list[1].args[1]['input'][1]=={'type':'image','url':'data:image/jpeg;base64,AAAA'}
+
+
+@pytest.mark.parametrize('kind',['judge','translation','solution','difficulty'])
+def test_other_ai_tasks_cannot_enable_search_or_attach_images(kind):
+    with pytest.raises(ValueError):
+        asyncio.run(ai.route_completion(kind=kind,system='',prompt='',fallback=AsyncMock(),images=('data:image/jpeg;base64,AAAA',)))
+
+
+def test_contest_defaults_to_gpt_without_flash_first(gpt,monkeypatch):
+    from bot.services import submission,tutorials
+    monkeypatch.delenv('CONTEST_FLASH_FIRST_ENABLED',raising=False)
+    monkeypatch.setattr(tutorials,'problem_reference',AsyncMock(return_value=SimpleNamespace(content='',url='')))
+    flash=AsyncMock(side_effect=AssertionError('Contest must try GPT first'))
+    monkeypatch.setattr(submission,'_deepseek_chat_for_submission',flash)
+    monkeypatch.setattr(gpt,'output',json.dumps({'verdict':'ACCEPTED','score':0.3,'confidence':0.3,'checks':{'key_observation':'PASS','implementation_path':'PASS'}}))
+    problem=SimpleNamespace(source='cf',key='fixture',tags=[],tutorial_url='',difficulty='easy')
+    result=asyncio.run(submission.review_submission(problem=problem,problem_statement='statement',user_solution='key observation and path',profile='contest'))
+    assert result.accepted and len(gpt.calls)==1
+    flash.assert_not_awaited()

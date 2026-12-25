@@ -180,17 +180,17 @@ ALGOQUEST_IMAGE_CACHE_MAX_MB=256
 
 详细操作见 [GPT订阅登录、试用、登出和换号](docs/GPT_LOGIN.md)。
 
-翻译、练习判题、题解和无原站分数题目的估值共用 `ai_router`，默认GPT均为6.1 Sol；翻译/估值用medium，日常判题/题解用high。比赛使用两级判题：先用DeepSeek Flash，score与confidence均达到0.4、核心检查无明确FAIL时直接通过；其余请求再由Sol high独立复核，复核不读取Flash结论。Flash第一阶段默认最多30秒。`GPT_ENABLED=true` 时，通过官方 Codex app-server 使用 ChatGPT 订阅；5小时/周额度窗口中剩余较少的一个至少达到 `GPT_MIN_REMAINING_PERCENT`（默认10%）才发起请求。未登录、额度不足/未知、网络超时或返回格式错误时回退 DeepSeek。只看订阅窗口，不以额外付费 credits 绕过保留额度。判题仍使用最新的口胡标准与练习0.4/比赛0.3门槛。
+翻译、日常判题、题解、无分题估值、比赛判题与搜索统一使用`gpt-6.3-astra`、`xhigh`。比赛默认直接GPT优先，GPT不可用再回退DeepSeek Flash；口胡标准与练习0.4/比赛0.3门槛保持。`GPT_ENABLED=true`时使用官方Codex app-server和ChatGPT订阅，额度至少保留10%，未登录、额度不足/未知、网络或返回错误时回退DeepSeek。不使用API账单或额外credits绕过保留额度。
 
 ```env
 GPT_ENABLED=true
-GPT_MODEL=gpt-6.1-sol
-GPT_REASONING_EFFORT=medium
-GPT_JUDGE_REASONING_EFFORT=high
-GPT_SOLUTION_REASONING_EFFORT=high
-GPT_CONTEST_MODEL=gpt-6.1-sol
-GPT_CONTEST_REASONING_EFFORT=high
-CONTEST_FLASH_FIRST_ENABLED=true
+GPT_MODEL=gpt-6.3-astra
+GPT_REASONING_EFFORT=xhigh
+GPT_JUDGE_REASONING_EFFORT=xhigh
+GPT_SOLUTION_REASONING_EFFORT=xhigh
+GPT_CONTEST_MODEL=gpt-6.3-astra
+GPT_CONTEST_REASONING_EFFORT=xhigh
+CONTEST_FLASH_FIRST_ENABLED=false
 CONTEST_FLASH_MIN_SCORE=0.4
 CONTEST_FLASH_MIN_CONFIDENCE=0.4
 CONTEST_FLASH_TIMEOUT_SECONDS=30
@@ -860,6 +860,20 @@ N为有效参赛人数，r为选手占用名次的平均值（并列时取平均
 超管私聊查询比赛榜显示完整实时结果，封榜期间也能看到实际AC与罚时；普通私聊及群内查询仍遵守封榜。查看超管实时榜不会公开成绩、改变滚榜或触发结算。
 
 GPT总时限默认300秒，账号/额度查询仍有15秒时限。取消跨请求冷却：当前请求失败回退DeepSeek，下一请求重新尝试GPT。日志记录超时阶段和耗时，不记录原始认证内容。登录有效与代理连通并不保证每次模型生成都及时完成。
+
+### 联网搜索 /search
+
+搜索和算法、扫雷分别授权，默认关闭。超管或Bot自身在目标群/私聊发送`/initialize search:enable`即可启用，`search:disable`关闭；部分修改保留其他配置。超管可直接搜索，`/help`按当前权限展示用法。
+
+```text
+/search 最近的 AtCoder 比赛
+/sea 帮我查这张图的出处 [附图]
+/search 这是什么车型？ [附图]
+```
+
+可以随消息附图、只发图片，或引用一条带图片的消息搜索。最多5张输入图片；本次文字和图片一并用于识别、检索与回答，不保存聊天上下文。默认GPT 6.3 Astra xhigh识图、确定关键词和整理答案；GPT不可用时由DeepSeek接替。联网资料复用已有`DEEPSEEK_API_KEY`对应的`/v1/tools/search`检索接口，GPT收到真实网页资料后回答；不依赖当前不可用的Codex原生搜索接口，也不把离线记忆当联网结果。
+
+先发送渲染后的结果图和来源，再把最多5张可下载的相关图片作为一条合并转发发送。图片不足不凑数；群聊和私聊分别使用对应转发API。搜索图临时文件在发送后删除，结果图片在内存处理，不向`source/`或`data/`长期保存；下载会限制大小、验证真实图片并阻止访问内网地址。同一会话只处理一个搜索，其他会话独立。
 
 ## 本地运行手册
 
@@ -1867,4 +1881,4 @@ journalctl -u snowluma -f
 - SnowLuma 文档与 Releases：https://github.com/SnowLuma/SnowLuma
 - AtCoder Problems API：https://github.com/kenkoooo/AtCoderProblems/blob/master/doc/api.md
 
-比赛分流可用 `CONTEST_FLASH_FIRST_ENABLED=false` 关闭，恢复直接GPT优先。GPT不可用时复用已经得到的Flash结果，不再请求Flash；第一阶段0.4门槛不会因回退被重新按0.3解释。新翻译强调自然中文和准确说明变量/指代/操作顺序，不改题意或加入解法提示；新题解解释每步目的、公式含义与关键联系，保留参考配图。已有题目与正文缓存不因调整模型自动换题。
+比赛默认`CONTEST_FLASH_FIRST_ENABLED=false`，直接GPT优先。如主动设为true，可恢复Flash首判、GPT复核的可选模式。GPT不可用时复用已经得到的Flash结果，不再请求Flash；第一阶段0.4门槛不会因回退被重新按0.3解释。新翻译强调自然中文和准确说明变量/指代/操作顺序，不改题意或加入解法提示；新题解解释每步目的、公式含义与关键联系，保留参考配图。已有题目与正文缓存不因调整模型自动换题。

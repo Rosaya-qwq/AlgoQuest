@@ -66,7 +66,7 @@ async def handle_help(bot: Bot, event: Event) -> None:
         await help_cmd.finish()
     config=config_for_event(event)
     if superuser:
-        config=replace(config,algo_enabled=True,emoji_enabled=True,mines_enabled=True)
+        config=replace(config,algo_enabled=True,emoji_enabled=True,mines_enabled=True,search_enabled=True)
     help_text=group_help_text(config,private=private)
     if admin:
         help_text+='\n\n'+('超级管理员命令：' if superuser else '管理员命令：')+'\n'+admin_help_text(superuser=superuser)

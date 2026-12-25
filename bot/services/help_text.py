@@ -21,6 +21,7 @@ def admin_help_text(*,superuser: bool=True) -> str:
             '/delete <uid> - 清除用户的练习解题记录',
             '/initialize algo:enable rank:self giveup:2 emoji:disable - 修改当前会话配置，可只填部分项',
             '/initialize mines:enable 或 /init min:enable - 在群内开启扫雷，默认关闭',
+            '/initialize search:enable - 在当前群或私聊开启搜索',
             '/configuration（/config、/conf） - 群内查看本群配置，超管私聊列出全部群和好友配置',
             '/mines（/min） - 超管私聊查看各群题号，/mines rank 查看扫雷总榜',
             '/emoji <表情>=<ID> / <表情>!=<ID> - 绑定或删除 QQ 回应 ID',
@@ -55,5 +56,7 @@ def group_help_text(config: GroupConfig, *, private: bool=False) -> str:
                       '/mines rank（/min ran） - 查看本群完成榜，超管看跨群总榜'])
     if config.emoji_enabled:
         lines.extend(['/emoji <表情或ID> - 给消息贴 QQ 表情','/emoji <名称> - 引用一张图片，改预览名字后重发'])
+    if config.search_enabled:
+        lines.append('/search（/sea） 关键词 [图片] - 联网搜索，先发结果图，再合并转发最多5张相关图片；也可引用图片')
     lines.extend(['',abbreviation_help()])
     return '\n'.join(lines)

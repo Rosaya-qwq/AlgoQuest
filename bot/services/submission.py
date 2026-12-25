@@ -101,7 +101,7 @@ async def review_submission(
         tutorial_url=reference.url,
         profile=profile,
     )
-    if profile=='contest' and _config('CONTEST_FLASH_FIRST_ENABLED','true').strip().lower() in {'1','true','yes','on'}:
+    if profile=='contest' and _config('CONTEST_FLASH_FIRST_ENABLED','false').strip().lower() in {'1','true','yes','on'}:
         return await _review_contest_in_two_stages(prompt,difficulty_key or problem.difficulty)
     content = await _chat_for_submission(
         prompt,

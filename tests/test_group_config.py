@@ -54,18 +54,25 @@ def test_format_group_config() -> None:
     config = GroupConfig(algo_enabled=True, rank_mode="all", giveup_count=4, emoji_enabled=True)
     text = format_group_config("100", config)
 
-    assert text == "/initialize algo:enable rank:all giveup:4 emoji:enable mines:disable"
+    assert text == "/initialize algo:enable rank:all giveup:4 emoji:enable mines:disable search:disable"
     assert init_args_to_config(parse_init_config_args(text.removeprefix("/initialize "))) == config
 
 
-def test_removed_feature_in_old_group_config_is_ignored(monkeypatch, tmp_path: Path) -> None:
+def test_restored_search_permission_is_read_and_other_fields_stay_independent(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(group_config, "GROUP_CONFIG_PATH", tmp_path / "groups.json")
     (tmp_path / "groups.json").write_text(
         '{"groups": {"100": {"algo_enabled": false, "emoji_enabled": false, "search_enabled": true}}}',
         encoding="utf-8",
     )
-    assert get_group_config("100") == GroupConfig()
-    assert not group_bot_enabled("100")
+    assert get_group_config("100") == GroupConfig(search_enabled=True)
+    assert group_bot_enabled("100")
     set_group_config("100", GroupConfig(algo_enabled=True))
     assert group_bot_enabled("100")
-    assert "search" not in format_group_config("100", get_group_config("100"))
+    assert 'search:disable' in format_group_config("100", get_group_config("100"))
+
+
+def test_search_can_be_enabled_without_changing_mines_or_other_permissions():
+    base=GroupConfig(mines_enabled=True,giveup_count=4)
+    parsed=parse_init_config_args('search:enable',base=base)
+    assert init_args_to_config(parsed)==GroupConfig(mines_enabled=True,giveup_count=4,search_enabled=True)
+    assert parse_init_config_args('search:enable search:disable') is None

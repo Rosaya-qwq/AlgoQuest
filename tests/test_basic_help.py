@@ -23,7 +23,7 @@ def test_admin_help_lists_admin_commands() -> None:
     assert "/remove <uid>" in text
     assert "/queue" in text
     assert "/initialize algo:enable" in text
-    assert "search:" not in text
+    assert 'search:enable' in text
     assert "/emojilist" not in text
 
 
@@ -40,3 +40,9 @@ def test_group_help_respects_feature_flags() -> None:
     assert "/ranklist - 看完整排行榜" in algo
     assert "/emoji <表情或ID>" in emoji
     assert "/emoji <名称>" in emoji
+
+
+def test_search_help_is_shown_only_when_enabled():
+    assert '/search' not in group_help_text(GroupConfig())
+    text=group_help_text(GroupConfig(search_enabled=True))
+    assert '/search' in text and '合并转发' in text

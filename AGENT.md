@@ -57,7 +57,7 @@
 
 ### AI订阅路由与私有目录（2026-12-11恢复）
 
-- 用户已要求恢复GPT订阅接入：ai_router.py通过官方Codex app-server把翻译、练习/比赛判题、题解与无分题估值统一路由。默认模型gpt-6.1-sol，GPT_ENABLED、模型/思考强度、额度阈值/超时和GPT_HTTP_PROXY可配置；额度默认保留10%，不足/未知/未登录/错误回退DeepSeek。两种模型使用同一份最新口胡prompt和profile阈值，不能还原成旧证明验收。
+- 用户已要求恢复GPT订阅接入：ai_router.py通过官方Codex app-server把翻译、练习/比赛判题、题解、无分题估值和搜索统一路由。默认模型gpt-6.3-astra、xhigh，GPT_ENABLED、模型/思考强度、额度阈值/超时和GPT_HTTP_PROXY可配置；额度默认保留10%，不足/未知/未登录/错误回退DeepSeek。两种模型使用同一份最新口胡prompt和profile阈值，不能还原成旧证明验收。
 - Codex账号在.private/codex，启动强制ChatGPT认证与file存储，子进程剥离API Key，不使用API账单或额外credits绕过额度。每次独立临时无工具线程，禁止项目读取/命令/联网工具；未知工具事件拒绝并回退。原始错误/认证内容不可写日志。
 - scripts.ai_setup支持install-codex/login/logout/switch-account/status/quota/test，默认设备码，--browser回调登录。status只读本地状态，quota只查额度，test才发一次短请求。不能自动登出用户当前CLI账号，也不要把真实推理当作自动测试；tests/conftest默认GPT_ENABLED=false，GPT测试使用MockRPC。
 - .env、data、.private、.sync_vlab始终不进Git；账号不上传服务器，普通同步始终排除.private；用户明确授权时仅单独传代理二进制与node.json。ai_proxy.py负责项目代理自动启动；仅回环HTTP端点，进程启动锁与双重端口检查，私有配置/日志600，不能打印节点信息或杀占用端口的未知进程。用户已明确授权此次仅代理上传服务器，不含账号。服务器从官方源独立安装Codex，并由用户在服务器目录单独登录。保留.private/backups用户归档。
@@ -142,7 +142,7 @@
 
 - ai_setup联网操作前ensure_proxy，status/logout不启动代理；CodexRPC在本机有登录后也先通过to_thread恢复代理。AI_PROXY_AUTOSTART示例默认false、个人/服务器true；pytest隔离为false，代理测试用假进程/节点。普通同步仍排除.private，不可因为本次单独授权把整个私有目录或GPT认证文件上传。
 
-- 最新分工：GPT默认全用6.1 Sol，翻译/估值medium，日常判题/题解/GPT比赛复核high。比赛开启CONTEST_FLASH_FIRST_ENABLED：Flash首判0.4/0.4，无明确核心FAIL可直接AC；否则仅把原始题面/提交/参考交GPT复核（比赛仍0.3/0.3），不夹带Flash意见。GPT不可用直接复用首判归一化结果，不能重复DS调用或按0.3重判Flash低分AC。取消传播；Flash默认30s超时可交GPT。test_contest_hybrid_judge覆盖。用户明确授权这次实测延迟，记录在.private/verification，不得把真实AI调用加入pytest。
+- GPT默认全用6.3 Astra xhigh，比赛默认直接GPT优先。可选CONTEST_FLASH_FIRST_ENABLED=true恢复旧混合模式：Flash首判0.4/0.4，无明确核心FAIL可直接AC；否则仅把原始题面/提交/参考交GPT复核（比赛仍0.3/0.3），不夹带Flash意见。GPT不可用直接复用首判归一化结果，不能重复DS调用或按0.3重判Flash低分AC。取消传播；Flash默认30s超时可交GPT。test_contest_hybrid_judge覆盖。用户明确授权这次实测延迟，记录在.private/verification，不得把真实AI调用加入pytest。
 
 ## 2026-12-11晚公式、脚注、题解和私聊榜
 
@@ -150,3 +150,11 @@
 - 新题面不显示模型脚注，空footer不生成横线；真实模型保存在translation_model，obfuscation=deepseek仅旧启用标记。行内[IMG]在段落/列表/note内按顺序恢复data URI并核对数量，AI纯文本只保留[image]避免base64膨胀。CF482C的11处缺图只修正文和PNG，不换题、不提升RENDER_VERSION或清状态。
 - 数学源码必须HTML转义，CF297E参考$x<y$曾被当成标签吞文；题解使用_sanitize_block_math，MathJax merror拒绝缓存。source/translation_examples.json含原4题配套Sol high题解，固定四段，不输出代码/伪代码。无缓存或缓存带代码时统一调用AI补全参考；禁止直接渲染参考代码。保留引用图和附录图。DS题解回退最多12288输出token并检查截断。
 - 只有超管私聊try_rank传reveal_frozen=True，完整实时榜不标最终榜；普通私聊及所有群消息仍封榜，不能改变revealed/published或结算。四种身份/会话组合有隔离回归。所有自动测试模拟AI/QQ，真实生成示例仅限用户本次授权的手工步骤。
+
+## 2026-12-25 GPT 6.3 Astra 与搜索恢复
+
+- 当前所有GPT默认6.3 Astra、xhigh，包含比赛/搜索；本机.env、.env.example及服务器配置同步。比赛CONTEST_FLASH_FIRST_ENABLED默认false，保留true时旧混合分流可选；不得回退旧严格证明标准。Codex保持无工具、临时隔离线程，搜索图片通过UserInput image data URI传入。
+- web_search.py负责真实检索与回答：文字搜索直接检索；带图由GPT/DeepSeek识图提关键词；服务端复用现有/v1/tools/search，GPT据实际资料回答，失败DeepSeek接替。不依赖实测故障的Codex原生搜索，不把无网络回答作为搜索成功。结果图先发，最多5张真实下载图片合并转发；QQ测试仅模拟，不给联系人发测试消息。
+- search_assets.py仅下载公共HTTP(S)资源，DNS校验并固定IP、保留TLS SNI/Host，每次跳转重新校验；图片限5MiB/25MP，转为安全JPEG。输入及搜索图不持久保存聊天，临时结果图发送后清理，5张图片只在内存中用于转发。
+- 搜索独立search_enabled/配置search:enable（默认false），保留mines/algo等开关，最多6配置项；普通用户按群/私聊授权，超管可直接使用，Bot自身消息忽略。同会话并发去重，finally释放槽位。新增/sea保持至少3字母缩写。
+- 自动测试必须Mock GPT/DeepSeek/QQ。用户本次授权的手工服务器测试已确认原配置6.1 Sol high短回复8.32s、合成判题10.11s；6.3 Astra/xhigh目录及图像输入可用，当前原生搜索服务未完成检索，采用服务器实际检索资料交GPT回答。
