@@ -71,10 +71,10 @@ def test_data_images_are_normalized_and_deduplicated():
     with pytest.raises(ValueError):asyncio.run(search_assets.input_images(('base64://invalid',)))
 
 
-def event(private=False,uid=10001,images=()):
+def event(private=False,uid=10001,images=(),message_id=1):
     message=Message('/search question')+Message([MessageSegment.image(value) for value in images])
     values=dict(time=1,self_id=10000,post_type='message',message_type='private' if private else 'group',
-        sub_type='friend' if private else 'normal',user_id=uid,message_id=1,message=message,raw_message=str(message),font=0,sender={'user_id':uid,'nickname':'User'})
+        sub_type='friend' if private else 'normal',user_id=uid,message_id=message_id,message=message,raw_message=str(message),font=0,sender={'user_id':uid,'nickname':'User'})
     if not private:values['group_id']=20000
     return (PrivateMessageEvent if private else GroupMessageEvent)(**values)
 
@@ -87,7 +87,7 @@ def plugin(monkeypatch,tmp_path):
     monkeypatch.setattr(driver.config,'superusers',{'90001'})
     monkeypatch.setattr(group_config,'GROUP_CONFIG_PATH',tmp_path/'groups.json')
     monkeypatch.setattr(group_config,'PRIVATE_CONFIG_PATH',tmp_path/'private.json')
-    mod=importlib.import_module('bot.plugins.web_search');monkeypatch.setattr(mod,'_active',set())
+    mod=importlib.import_module('bot.plugins.web_search');monkeypatch.setattr(mod,'_queues',{})
     async def finish(*args):raise FinishedException
     monkeypatch.setattr(mod.search_cmd,'finish',finish)
     monkeypatch.setattr(mod,'quoted_message',AsyncMock(return_value=None))
@@ -113,7 +113,7 @@ def test_answer_image_is_followed_by_one_forward_of_five_images(plugin,private):
     assert order==['answer',method] and bot.send.await_count==1
     nodes=bot.call_api.await_args.kwargs['messages'];assert len(nodes)==5
     assert all(any(segment.type=='image' for segment in Message(node.data['content'])) for node in nodes)
-    assert paths and not paths[0].exists() and not mod._active
+    assert paths and not paths[0].exists() and not mod._queues
 
 
 def test_direct_and_quoted_images_are_both_forwarded_to_ai(plugin,monkeypatch):
@@ -153,7 +153,99 @@ def test_cancelled_search_releases_conversation_slot(plugin,monkeypatch):
         task=asyncio.create_task(mod.handle_search(bot,event(),Message('question')))
         await entered.wait();task.cancel()
         with pytest.raises(asyncio.CancelledError):await task
-    asyncio.run(run());assert not mod._active
+    asyncio.run(run());assert not mod._queues
+
+
+async def ask(mod, bot, evt, query):
+    with pytest.raises(FinishedException):
+        await mod.handle_search(bot, evt, Message(query))
+
+
+@pytest.mark.parametrize('private', [False, True])
+def test_ask_waits_silently_until_previous_attachments_are_sent_in_order(plugin, monkeypatch, private):
+    mod, paths = plugin
+    group_config.set_group_config('20000', group_config.GroupConfig(search_enabled=True))
+    group_config.set_private_config('10001', group_config.GroupConfig(search_enabled=True))
+    finish = AsyncMock(side_effect=FinishedException)
+    monkeypatch.setattr(mod.search_cmd, 'finish', finish)
+    sending, release = asyncio.Event(), asyncio.Event()
+    order = []
+
+    async def send(evt, message):
+        assert message[0].type == 'reply' and int(message[0].data['id']) == evt.message_id
+        assert message[1].type == 'image'
+        order.append(evt.message_id)
+
+    async def forward(name, **kwargs):
+        if not sending.is_set():
+            sending.set()
+            await release.wait()
+        order.append('forward')
+
+    bot = SimpleNamespace(self_id='10000', send=AsyncMock(side_effect=send), call_api=AsyncMock(side_effect=forward))
+
+    async def run():
+        tasks = [asyncio.create_task(ask(mod, bot, event(private), 'first'))]
+        await sending.wait()
+        for i, query in [(2, 'second'), (3, 'third')]:
+            evt = event(private, uid=10001 if private else 10000+i, message_id=i)
+            tasks.append(asyncio.create_task(ask(mod, bot, evt, query)))
+        await asyncio.sleep(0)
+        assert order == [1] and web_search.search_web.await_count == 1
+        finish.assert_not_awaited()
+        assert all(not task.done() for task in tasks)
+        release.set()
+        await asyncio.gather(*tasks)
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+    assert order == [1, 'forward', 2, 'forward', 3, 'forward']
+    assert [call.args[0] for call in web_search.search_web.await_args_list] == ['first', 'second', 'third']
+    assert finish.await_count == 3 and all(not call.args for call in finish.await_args_list)
+    assert not mod._queues and all(not path.exists() for path in paths)
+
+
+@pytest.mark.parametrize('cancel_first', [False, True])
+def test_failed_or_cancelled_ask_unblocks_next_and_other_chats_are_independent(plugin, monkeypatch, cancel_first):
+    mod, _ = plugin
+    group_config.set_group_config('20000', group_config.GroupConfig(search_enabled=True))
+    group_config.set_private_config('10001', group_config.GroupConfig(search_enabled=True))
+    started, release = asyncio.Event(), asyncio.Event()
+    seen = []
+
+    async def search(query, images):
+        seen.append(query)
+        if query == 'first':
+            started.set()
+            await release.wait()
+            raise httpx.ReadTimeout('offline')
+        return web_search.SearchReply(query)
+
+    monkeypatch.setattr(web_search, 'search_web', search)
+    bot = SimpleNamespace(self_id='10000', send=AsyncMock(), call_api=AsyncMock())
+
+    async def run():
+        first = asyncio.create_task(ask(mod, bot, event(), 'first'))
+        await started.wait()
+        cancelled = asyncio.create_task(ask(mod, bot, event(message_id=2), 'cancelled'))
+        last = asyncio.create_task(ask(mod, bot, event(message_id=3), 'last'))
+        await asyncio.sleep(0)
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        await ask(mod, bot, event(private=True, message_id=4), 'private')
+        assert seen == ['first', 'private'] and not last.done()
+        if cancel_first:
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        else:
+            release.set()
+            await first
+        await last
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+    assert seen == ['first', 'private', 'last'] and not mod._queues
+    assert bot.send.await_args.args[0].message_id == 3
 
 
 

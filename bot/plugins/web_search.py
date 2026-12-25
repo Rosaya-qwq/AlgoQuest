@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from dataclasses import dataclass, field
 from pathlib import Path
 import tempfile
 
@@ -22,7 +23,15 @@ from bot.services import web_search
 
 __plugin_meta__ = PluginMetadata(name='AI问答', description='把问题和附件直接交给AI，可自行联网。', usage='/ask 问题 [附件]，可以引用图片、GIF或视频。')
 search_cmd = on_command('ask', aliases=command_aliases('ask','search','提问','搜索'), priority=5, block=True)
-_active: set[tuple[str,str]] = set()
+
+
+@dataclass
+class _ConversationQueue:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    pending: int = 0
+
+
+_queues: dict[tuple[str, str], _ConversationQueue] = {}
 
 
 def _reply(event: MessageEvent) -> Message:
@@ -48,10 +57,21 @@ def _videos(message: Message) -> list[tuple[str, str]]:
 async def handle_search(bot: Bot, event: MessageEvent, args: Message = CommandArg()) -> None:
     if is_bot_self(event) or not (is_superuser(event) or search_enabled_for_event(event)):
         await search_cmd.finish()
-    key = (str(bot.self_id),conversation_key(event))
-    if key in _active:
-        await search_cmd.finish(_reply(event)+MessageSegment.text('上一个问题还没答完，等它一下。'))
-    _active.add(key)
+    key = (str(bot.self_id), conversation_key(event))
+    queue = _queues.setdefault(key, _ConversationQueue())
+    # Count both the owner and FIFO waiters, including during lock handoff.
+    queue.pending += 1
+    try:
+        async with queue.lock:
+            await _answer(bot, event, args)
+    finally:
+        queue.pending -= 1
+        if not queue.pending:
+            del _queues[key]
+    await search_cmd.finish()
+
+
+async def _answer(bot: Bot, event: MessageEvent, args: Message) -> None:
     try:
         values = _images(event.message)
         media = _videos(event.message)
@@ -106,6 +126,3 @@ async def handle_search(bot: Bot, event: MessageEvent, args: Message = CommandAr
     except Exception as exc:
         logger.warning('Search failed ({})',type(exc).__name__)
         await bot.send(event,_reply(event)+MessageSegment.text('这次没答完，重新问一下吧。'))
-    finally:
-        _active.discard(key)
-    await search_cmd.finish()
