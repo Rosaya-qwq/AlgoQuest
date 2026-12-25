@@ -2,60 +2,15 @@
 from __future__ import annotations
 import argparse
 import asyncio
-import base64
-import hashlib
-import io
 import json
 import os
-from pathlib import Path
-import platform
 import subprocess
-import tarfile
 
 import httpx
 from bot.services.ai_router import (CodexFailure,CodexRPC,codex_command,codex_environment,codex_home,subscription_quota)
 from bot.services.ai_router import model_for_task,effort_for_task
-from bot.services.paths import PROJECT_ROOT
-from bot.services.ai_proxy import ensure_proxy,ProxyFailure
-PRIVATE_DIR=PROJECT_ROOT/'.private'
-
-
-def _get(url):
-    proxy=os.getenv('GPT_HTTP_PROXY','').strip() or None
-    with httpx.Client(timeout=60,follow_redirects=True,proxy=proxy) as client:
-        response=client.get(url)
-        response.raise_for_status()
-        return response
-
-
-def install_codex(version: str):
-    print("[1/3] Reading official Codex package metadata...", flush=True)
-    if version == "latest":
-        version = str(_get("https://registry.npmjs.org/@openai/codex/latest").json()["version"])
-    system = {"Linux": "linux", "Windows": "win32", "Darwin": "darwin"}.get(platform.system())
-    machine = platform.machine().lower()
-    architecture = "arm64" if machine in {"arm64", "aarch64"} else "x64" if machine in {"amd64", "x86_64"} else None
-    if not system or not architecture:
-        raise RuntimeError("Unsupported Codex platform; install @openai/codex manually.")
-    metadata = _get(f"https://registry.npmjs.org/@openai/codex/{version}-{system}-{architecture}").json()
-    distribution = metadata["dist"]
-    print("[2/3] Downloading the native package...", flush=True)
-    content = _get(distribution["tarball"]).content
-    algorithm, expected = distribution["integrity"].split("-", 1)
-    if algorithm != "sha512" or base64.b64encode(hashlib.sha512(content).digest()).decode() != expected:
-        raise RuntimeError("Codex package checksum mismatch.")
-    print("[3/3] SHA-512 verified; installing the executable...", flush=True)
-    name = "codex.exe" if system == "win32" else "codex"
-    target = PRIVATE_DIR / "bin" / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as archive:
-        matches = [item for item in archive.getmembers() if item.isfile() and item.name.endswith("/bin/" + name)]
-        if len(matches) != 1:
-            raise RuntimeError("Unexpected Codex archive layout.")
-        target.write_bytes(archive.extractfile(matches[0]).read())
-    target.chmod(0o755)
-    print(f"Codex {version} installed with verified SHA-512. Set GPT_CODEX_COMMAND={target}")
-
+from bot.services.ai_proxy import ensure_proxy, ProxyFailure
+from bot.services.codex_update import install_codex
 
 
 def auth_command(action: str, *, browser: bool=False) -> int:

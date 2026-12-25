@@ -137,6 +137,7 @@ def test_answer_render_omits_sources_and_uses_shared_html_renderer(monkeypatch,t
     reply=web_search.SearchReply('简短回答',sources=(web_search.SearchSource('A','https://example.com/a'),web_search.SearchSource('B','https://example.com/b')))
     assert asyncio.run(web_search.render_search_image(reply,tmp_path/'answer.png'))==tmp_path/'answer.png'
     document=render.await_args.args[0]
+    assert render.await_args.kwargs['fit_content'] is True
     assert '简短回答' in document and '参考来源' not in document and 'https://example.com/' not in document and '<div class="footer">' not in document
 
 
@@ -181,8 +182,121 @@ def test_deepseek_receives_question_images_and_native_search_option_only(monkeyp
     assert json.loads(result)['answer'].startswith('真实搜索')
     assert len(calls)==1 and calls[0].url.path.endswith('/chat/completions')
     payload=json.loads(calls[0].content)
-    assert payload['web_search_options']['search_context_size']=='high'
+    assert payload['tools']==[{'type':'deepseek_web_search'}, {'type':'deepseek_read_url'}]
+    assert 'web_search_options' not in payload and 'response_format' not in payload
     assert payload['messages'][1]['content'][1]['image_url']['url'].startswith('data:image/')
+
+
+@pytest.mark.parametrize('failure', [{'web_unavailable': True}, {'attachments_requested': True}])
+def test_gpt_missing_web_or_requested_media_retries_native_deepseek_with_original_input(monkeypatch, failure):
+    images = ('data:image/jpeg;base64,fixture',)
+    monkeypatch.setattr(ask_media, 'read_media', AsyncMock(return_value=(images, '图片')))
+    route = AsyncMock(side_effect=[json.dumps({'answer':'没能核实', **failure}), '{"answer":"整理后的回答"}'])
+    monkeypatch.setattr(ai_router, 'route_completion', route)
+    monkeypatch.setattr(ai_router, 'model_used', lambda:'gpt-6.3-astra')
+    fallback = AsyncMock(return_value=answer())
+    monkeypatch.setattr(web_search, '_deepseek_answer', fallback)
+    reply = asyncio.run(web_search.search_web('查这张图的出处', ('picture',)))
+    fallback.assert_awaited_once()
+    assert '查这张图的出处' in fallback.await_args.args[0]
+    assert fallback.await_args.args[1] == images
+    assert route.await_count == 2 and reply.text == '整理后的回答'
+    assert [call.kwargs['web_search'] for call in route.await_args_list] == [True, False]
+    assert route.await_args.kwargs['images'] == images
+    assert '真实搜索摘要' in route.await_args.kwargs['prompt']
+    assert '查这张图的出处' in route.await_args.kwargs['prompt']
+    assert reply.image_urls == ('https://example.com/photo.jpg',)
+
+
+def test_deepseek_native_text_response_and_media_links(monkeypatch):
+    monkeypatch.setenv('DEEPSEEK_API_KEY','offline-test')
+    def handle(request):
+        message = {
+            'content': '网页正文\n1. https://example.com/1.jpg\n2. https://example.com/2.gif\n3. https://example.com/3.mp4\n4. http://localhost/private.jpg',
+            'server_tool_calls': [{'calls':[{'type':'deepseek_web_search','status':'completed'}]}],
+            'annotations': [{'type':'url_citation','url_citation':{'url':'https://example.com/page','title':'官网'}}],
+        }
+        return httpx.Response(200,json={'choices':[{'message':message,'finish_reason':'stop'}]})
+    real = httpx.AsyncClient
+    monkeypatch.setattr(web_search.httpx,'AsyncClient',lambda **kw:real(transport=httpx.MockTransport(handle),**kw))
+    reply = asyncio.run(web_search.search_web('查一下附件'))
+    assert reply.text.startswith('网页正文')
+    assert [a.kind for a in reply.attachments] == ['image','gif','video']
+    assert reply.sources == (web_search.SearchSource('官网','https://example.com/page'),)
+
+
+def test_gpt_delegates_specific_task_and_only_edits_wording(monkeypatch):
+    task = '去主办方官网核实比赛时间并找回放'
+    first = json.dumps({'answer':'暂时没查到', 'web_task':task})
+    research = json.dumps({
+        'answer':'今天晚上八点。\n\n![现场](https://example.com/photo.jpg)',
+        'completed_web_calls':2,
+        'attachments':[{'type':'video','url':'https://example.com/replay.mp4'},
+                       {'type':'gif','url':'https://example.com/replay.gif'}],
+        'sources':[{'title':'主办方','url':'https://example.com/page'}],
+    })
+    final = json.dumps({'answer':'今晚八点。', 'image_urls':['https://example.com/fake.jpg']})
+    route = AsyncMock(side_effect=[first,final])
+    monkeypatch.setattr(ai_router,'route_completion',route)
+    monkeypatch.setattr(ai_router,'model_used',lambda:'gpt-6.3-astra')
+    lookup = AsyncMock(return_value=research)
+    monkeypatch.setattr(web_search,'_deepseek_answer',lookup)
+    reply = asyncio.run(web_search.search_web('几点开赛？有回放吗？'))
+    lookup.assert_awaited_once()
+    assert task in lookup.await_args.args[0] and reply.question in lookup.await_args.args[0]
+    assert task in route.await_args.kwargs['prompt'] and 'https://example.com/page' in route.await_args.kwargs['prompt']
+    assert '已完成联网调用次数": 2' in route.await_args.kwargs['prompt']
+    assert reply.text == '今晚八点。' and not reply.web_task
+    assert [item.kind for item in web_search._attachments(reply)] == ['video','gif','image']
+    assert reply.sources[0].title == '主办方' and 'fake' not in repr(reply)
+
+
+@pytest.mark.parametrize('bad_final', ['{}', '{"answer":"![图](https://example.com/fake.png)"}',
+                                      '{"answer":"继续找","web_task":"再查一次"}', TimeoutError()])
+def test_no_recursive_search_or_lost_result_on_bad_synthesis(monkeypatch, bad_final):
+    route = AsyncMock(side_effect=['{"answer":"未联网","web_unavailable":true}', bad_final])
+    monkeypatch.setattr(ai_router,'route_completion',route)
+    monkeypatch.setattr(ai_router,'model_used',lambda:'gpt-6.3-astra')
+    lookup = AsyncMock(return_value=answer())
+    monkeypatch.setattr(web_search,'_deepseek_answer',lookup)
+    reply = asyncio.run(web_search.search_web('最新版本'))
+    assert reply.text.startswith('真实搜索') and reply.image_urls
+    assert lookup.await_count == 1 and route.await_count == 2
+
+
+def test_synthesis_quota_failure_reuses_research_without_charging_twice(monkeypatch):
+    monkeypatch.setenv('GPT_ENABLED','true')
+    quota = AsyncMock(side_effect=[SimpleNamespace(permitted=True),SimpleNamespace(permitted=False,reason='reserve')])
+    complete = AsyncMock(return_value='{"answer":"未联网","web_unavailable":true}')
+    monkeypatch.setattr(ai_router.CodexRPC,'__aenter__',AsyncMock())
+    monkeypatch.setattr(ai_router.CodexRPC,'quota',quota)
+    monkeypatch.setattr(ai_router.CodexRPC,'complete',complete)
+    lookup = AsyncMock(return_value=answer())
+    monkeypatch.setattr(web_search,'_deepseek_answer',lookup)
+    reply = asyncio.run(web_search.search_web('最新版本'))
+    assert reply.text.startswith('真实搜索') and reply.model.startswith('deepseek')
+    assert quota.await_count == 2 and complete.await_count == lookup.await_count == 1
+
+
+def test_failed_research_keeps_initial_answer_and_cancellation_propagates(monkeypatch):
+    route = AsyncMock(return_value='{"answer":"只知道旧版本","web_unavailable":true}')
+    monkeypatch.setattr(ai_router,'route_completion',route)
+    monkeypatch.setattr(ai_router,'model_used',lambda:'gpt-6.3-astra')
+    lookup = AsyncMock(side_effect=[httpx.ConnectError('offline'), asyncio.CancelledError()])
+    monkeypatch.setattr(web_search,'_deepseek_answer',lookup)
+    assert asyncio.run(web_search.search_web('最新版本')).text == '只知道旧版本'
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(web_search.search_web('最新版本'))
+    assert lookup.await_count == route.await_count == 2
+
+
+def test_ordinary_answer_without_search_keeps_gpt_and_no_duplicate_charge(monkeypatch):
+    monkeypatch.setattr(ai_router,'route_completion',AsyncMock(return_value='{"answer":"240块。"}'))
+    monkeypatch.setattr(ai_router,'model_used',lambda:'gpt-6.3-astra')
+    fallback = AsyncMock()
+    monkeypatch.setattr(web_search,'_deepseek_answer',fallback)
+    assert asyncio.run(web_search.search_web('300块打八折')).text == '240块。'
+    fallback.assert_not_awaited()
 
 
 def test_malformed_gpt_answer_falls_back_to_deepseek(monkeypatch):

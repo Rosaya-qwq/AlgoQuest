@@ -16,6 +16,18 @@ driver.register_adapter(OneBotV11Adapter)
 
 
 @driver.on_startup
+async def start_codex_updates():
+    from bot.services import codex_update
+    codex_update.start()
+
+
+@driver.on_shutdown
+async def stop_codex_updates():
+    from bot.services import codex_update
+    await codex_update.stop()
+
+
+@driver.on_startup
 async def start_image_cache():
     from bot.services.image_cache import start
     start()

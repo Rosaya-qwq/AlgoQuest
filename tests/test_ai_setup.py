@@ -7,9 +7,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock,AsyncMock
 import tarfile
 
+import httpx
 import pytest
 from scripts import ai_setup as setup
-from bot.services import ai_router
+from bot.services import ai_router, codex_update as updates
 
 
 def test_login_logout_status_use_only_bot_home_and_subscription_auth(monkeypatch,tmp_path):
@@ -83,27 +84,113 @@ def test_trial_checks_reserve_and_only_performs_one_short_request(monkeypatch,al
     else:complete.assert_not_awaited()
 
 
-@pytest.mark.parametrize('valid_checksum',[False,True])
-def test_official_codex_install_verifies_package_integrity(monkeypatch,tmp_path,valid_checksum):
+@pytest.mark.parametrize('failure',['checksum','version','url','replace',None])
+def test_official_codex_install_verifies_package_before_replacing(monkeypatch,tmp_path,failure):
+    monkeypatch.setattr(updates,'PRIVATE_DIR',tmp_path)
+    target=updates._target()
+    target.parent.mkdir()
+    target.write_bytes(b'old version')
     raw=io.BytesIO()
     with tarfile.open(fileobj=raw,mode='w:gz') as archive:
         body=b'fixture binary'
-        member=tarfile.TarInfo('package/vendor/platform/bin/codex');member.size=len(body)
+        member=tarfile.TarInfo('package/vendor/platform/bin/'+target.name);member.size=len(body)
         archive.addfile(member,io.BytesIO(body))
     content=raw.getvalue()
-    digest=base64.b64encode(hashlib.sha512(content if valid_checksum else b'other').digest()).decode()
-    metadata={'dist':{'tarball':'https://example.invalid/codex.tgz','integrity':'sha512-'+digest}}
-    def get(url):
-        if url.endswith('/latest'):return SimpleNamespace(json=lambda:{'version':'0.174.0'})
-        if url.endswith('.tgz'):return SimpleNamespace(content=content)
-        return SimpleNamespace(json=lambda:metadata)
-    monkeypatch.setattr(setup,'_get',get)
-    monkeypatch.setattr(setup.platform,'system',lambda:'Linux')
-    monkeypatch.setattr(setup.platform,'machine',lambda:'x86_64')
-    monkeypatch.setattr(setup,'PRIVATE_DIR',tmp_path)
-    if not valid_checksum:
-        with pytest.raises(RuntimeError,match='checksum'):setup.install_codex('latest')
-        assert not (tmp_path/'bin/codex').exists()
+    digest=base64.b64encode(hashlib.sha512(b'other' if failure=='checksum' else content).digest()).decode()
+    tarball=updates.REGISTRY+'/-/codex-0.180.0-linux-x64.tgz'
+    def handle(request):
+        url=str(request.url)
+        if url.endswith('/latest'):return httpx.Response(200,json={'version':'0.180.0'})
+        if url==tarball:return httpx.Response(200,content=content)
+        assert url.endswith('/0.180.0-linux-x64')
+        return httpx.Response(200,json={'dist':{'tarball':'https://example.org/fake' if failure=='url' else tarball,
+                                                'integrity':'sha512-'+digest}})
+    monkeypatch.setattr(updates,'_client',lambda:httpx.Client(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(updates.platform,'system',lambda:'Linux')
+    monkeypatch.setattr(updates.platform,'machine',lambda:'x86_64')
+    def staged_version(path):
+        assert path!=target and path.read_bytes()==body
+        assert target.read_bytes()==b'old version'
+        return '0.179.0' if failure=='version' else '0.180.0'
+    monkeypatch.setattr(updates,'_installed',staged_version)
+    if failure=='replace':
+        monkeypatch.setattr(updates.os,'replace',Mock(side_effect=PermissionError()))
+    if failure:
+        with pytest.raises(PermissionError if failure=='replace' else RuntimeError):
+            setup.install_codex('latest')
+        assert target.read_bytes()==b'old version'
     else:
         setup.install_codex('latest')
-        assert (tmp_path/'bin/codex').read_bytes()==b'fixture binary'
+        assert target.read_bytes()==body
+    assert list(target.parent.iterdir())==[target]
+
+
+@pytest.fixture
+def auto_update(monkeypatch,tmp_path):
+    monkeypatch.setenv('GPT_ENABLED','true')
+    monkeypatch.setenv('GPT_CODEX_AUTO_UPDATE','true')
+    monkeypatch.setattr(updates,'PRIVATE_DIR',tmp_path)
+    target=updates._target()
+    target.parent.mkdir()
+    target.write_bytes(b'old')
+    monkeypatch.setenv('GPT_CODEX_COMMAND',str(target))
+    monkeypatch.setattr(updates,'_installed',Mock(return_value='0.99.0'))
+    monkeypatch.setattr(updates,'ensure_proxy',Mock())
+    monkeypatch.setattr(updates,'_client',lambda:httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(503))))
+    monkeypatch.setattr(updates,'_metadata',Mock(return_value={'version':'0.180.0'}))
+    monkeypatch.setattr(updates,'_install',Mock())
+    return target
+
+
+def test_only_checks_once_per_day_even_across_restarts(auto_update):
+    assert updates.check_once()==updates.DAY
+    assert 0<updates.check_once()<=updates.DAY
+    updates._metadata.assert_called_once()
+    updates.ensure_proxy.assert_called_once()
+    updates._install.assert_called_once()
+    assert updates._install.call_args.args[1]=='0.180.0'
+    marker=updates.PRIVATE_DIR/'codex-update.checked'
+    updates.os.utime(marker,(0,0))
+    updates.check_once()
+    assert updates._metadata.call_count==2
+
+
+@pytest.mark.parametrize('current',['0.180.0','0.181.0','1.0.0'])
+def test_daily_check_never_reinstalls_or_downgrades(auto_update,current):
+    updates._installed.return_value=current
+    updates.check_once()
+    updates._install.assert_not_called()
+
+
+@pytest.mark.parametrize('setting',['GPT_ENABLED','GPT_CODEX_AUTO_UPDATE','GPT_CODEX_COMMAND'])
+def test_daily_check_skips_disabled_and_external_codex(monkeypatch,auto_update,setting):
+    monkeypatch.setenv(setting,'codex' if setting=='GPT_CODEX_COMMAND' else 'false')
+    updates.check_once()
+    updates.ensure_proxy.assert_not_called()
+    updates._metadata.assert_not_called()
+
+
+def test_daily_check_network_failure_keeps_old_binary_and_does_not_retry_on_restart(auto_update):
+    updates._metadata.side_effect=httpx.ConnectError('offline')
+    with pytest.raises(httpx.ConnectError):
+        updates.check_once()
+    updates.check_once()
+    updates._metadata.assert_called_once()
+    assert auto_update.read_bytes()==b'old'
+
+
+def test_daily_update_has_one_background_task_and_survives_failure(monkeypatch,auto_update):
+    async def run():
+        started=asyncio.Event()
+        async def thread(func):
+            assert func is updates.check_once
+            started.set()
+            raise RuntimeError('offline')
+        monkeypatch.setattr(updates.asyncio,'to_thread',thread)
+        task=updates.start()
+        assert task is updates.start() and not started.is_set()
+        await started.wait()
+        assert not task.done()
+        await updates.stop()
+        assert task.cancelled() and updates._task is None
+    asyncio.run(run())

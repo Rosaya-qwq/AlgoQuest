@@ -1,6 +1,8 @@
 # AlgoQuest 的 GPT 订阅登录与换号
 
-所有GPT调用默认使用`gpt-6.3-astra`、`xhigh`，具体沿用当前`.env`模型配置。比赛默认GPT优先，不先请求Flash；GPT不可用回退DeepSeek。订阅保留10%的额度门槛。`/ask`把问题与图片、GIF、视频抽帧直接交给AI，由AI决定是否使用可用的原生联网能力，服务器不预检索网页。当前GPT与DeepSeek的原生联网均未实测通过；基础问答和识图可用，不能保证联网取图。口胡标准仍只要求关键观察和正确实现路径。
+GPT 默认使用 `gpt-6.3-astra`、`xhigh`，具体沿用当前 `.env` 配置。比赛和日常默认优先用 GPT，保留 10% 订阅额度。GPT 不可用时由 DeepSeek 回答。
+
+只有 `/ask` 首轮允许使用 Codex 原生联网。项目使用 `web_search="live"`，等效于 `codex --search`。默认配置下不传参数也能查网页索引。排查时看日志里的 `native_web_calls`，它表示本轮已完成的搜索工具事件数。普通回答可以为 0。需要核实资料却没查成时，GPT 会把查证任务交给 DeepSeek，再关闭联网整理一次。判题和翻译也保持关闭联网。
 
 ## 先选择登录在哪台机器
 
@@ -32,10 +34,12 @@ Vlab如果额外要求平台账号，请在终端按其提示登录；不要把�
 `Logged in using ChatGPT` 表示该机器的Bot目录已有订阅登录。若提示未安装Codex，执行：
 
 ```bash
-.venv/bin/python -m scripts.ai_setup install-codex --codex-version 0.174.0
+.venv/bin/python -m scripts.ai_setup install-codex
 ```
 
-安装从官方npm源读取发行包并验证SHA-512，不包含账号信息。
+默认安装官方 npm 最新稳定版。指定版本可用 `install-codex --codex-version 0.180.0`。安装器校验 SHA-512 并试运行新程序的 `--version`，通过后才替换。
+
+当 `GPT_ENABLED=true` 且使用项目自带 Codex 时，Bot 默认每 24 小时在后台检查一次新版本。检查时间保存在 `.private/codex-update.checked`，重启后继续计时。更新失败保留旧版，下一周期再试。若要固定版本，把 `GPT_CODEX_AUTO_UPDATE` 设为 `false`。独立安装在别处的 Codex 不会被自动修改。
 
 ## 2. 登录ChatGPT订阅
 
@@ -102,7 +106,7 @@ Vlab如果额外要求平台账号，请在终端按其提示登录；不要把�
 .venv/bin/python -m scripts.ai_setup test
 ```
 
-新请求会读取新登录信息，不需要重新改代码；如果正处于失败回退冷却，最多等待60秒。已在处理中的请求可能仍用旧账号完成。
+新请求会读取新登录信息，无需等待冷却。已在处理中的请求可能仍用旧账号完成。
 
 ## 6. 配置与重启
 
@@ -123,6 +127,7 @@ CONTEST_FLASH_TIMEOUT_SECONDS=30
 GPT_MIN_REMAINING_PERCENT=10
 GPT_QUOTA_TIMEOUT_SECONDS=15
 GPT_TIMEOUT_SECONDS=600
+GPT_CODEX_AUTO_UPDATE=true
 GPT_CODEX_HOME=.private/codex
 GPT_HTTP_PROXY=
 ```
@@ -138,6 +143,9 @@ GPT_HTTP_PROXY=
 本机已配置的代理只在本机有效；地址保存在不入Git的 `.env` 中。服务器已使用自己的本机代理，不是直接访问你电脑的127.0.0.1；如手动换代理，需要改服务器自己的配置。不要把代理节点或登录文件上传Git；本项目普通同步也不会传 `.private/`。
 
 ## 官方参考
+
+- [Codex 联网模式与命令行参数](https://developers.openai.com/codex/config-basic#web-search-mode)
+- [App Server 搜索事件](https://developers.openai.com/codex/app-server)
 
 - 登录、设备码与凭据存储：https://learn.chatgpt.com/docs/auth
 - 官方app-server的账号与额度接口：https://learn.chatgpt.com/docs/app-server

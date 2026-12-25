@@ -63,8 +63,8 @@ def _write_private(path: Path,value):
 
 
 @contextmanager
-def _startup_lock(directory: Path):
-    descriptor=os.open(directory/'startup.lock',os.O_CREAT|os.O_RDWR,0o600)
+def private_lock(path: Path):
+    descriptor=os.open(path,os.O_CREAT|os.O_RDWR,0o600)
     with os.fdopen(descriptor,'r+b') as file:
         if os.name=='nt':
             import msvcrt
@@ -106,7 +106,7 @@ def ensure_proxy() -> str:
     host,port=_endpoint()
     if _listening(host,port):return 'reused'
     directory=_private_directory()
-    with _startup_lock(directory):
+    with private_lock(directory/'startup.lock'):
         if _listening(host,port):return 'reused'
         command=_command(port,directory)
         log_path=directory/'core.log'

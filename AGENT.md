@@ -154,7 +154,9 @@
 ## 2026-12-25 AI问答 /ask
 
 - 最新用户要求：主命令/ask，保留/search兼容，移除/sea与/se；会话配置显示ask，旧search_enabled存储和search:enable输入兼容，不能重置现有权限。全部AI沿用当前.env模型，不因更新覆盖用户刚切换的模型。
-- 问题与附件直接交GPT/DeepSeek，自主决定是否调用原生联网；删除服务器/v1/tools/search与网页挑图。Codex仅问答请求开启live web_search和high搜索上下文，普通判题/翻译仍无工具；拒绝本地命令、文件、MCP等工具。当前原生联网两端均未实测成功，不能宣称可用；普通知识问答允许不联网，未知实时信息如实说明。
+- 问题与附件直接交给模型。仅 /ask 第一轮启用 Codex live web_search 和 high 搜索上下文。普通问答可直接回答。GPT 用 web_task 或 web_unavailable 表示需要查证，找附件却没有地址时也转交。DeepSeek 接收原问题、附件及查证任务。GPT 关闭工具后整理一次，保留附件。整理失败复用已有结果，禁止循环调用。
+- DeepSeek Flash 在 /chat/completions 的 tools 中声明 deepseek_web_search 和 deepseek_read_url，不能同时传 web_search_options 或 JSON response_format。兼容普通 Markdown 和 JSON，日志只记录工具次数。不要增加服务器预检索、网页挑图、命令、文件或 MCP 工具。
+- main.py 启停 bot/services/codex_update.py 的后台任务。启用 GPT 时默认每 24 小时只检查项目自带的 Codex，使用官方 npm 稳定版。检查时间保存在 .private，升级校验完整性和版本号后原子替换。手工安装走相同逻辑。设置 GPT_CODEX_AUTO_UPDATE=false 可关闭。
 - GPT超时默认600秒，输出接收上限200000字符；问答最多24000字。额度保留和取消逻辑不变。示例source/ask_examples.json同时传两模型，含普通计算、解释、GIF抽帧、不可联网时图片请求和缺少信息的提问；pytest只模拟，真实手工探针放.private。
-- 答案图不附来源与编号，保留数学/代码中的方括号；原有图片按位置嵌入，GIF为静态预览。最多5个图片/GIF/视频用一次合并转发；没附件明确提示。ask_media验证真实媒体格式，GIF保留原始动画，视频通过ffprobe验证；不爬网页或补搜图片。
+- 答案图启用 fit_content，按实际排版高度截图，不附来源与编号，保留数学/代码中的方括号；原有图片按位置嵌入，GIF为静态预览。最多5个图片/GIF/视频用一次合并转发；没附件明确提示。ask_media验证真实媒体格式，GIF保留原始动画，视频通过ffprobe验证；不爬网页或补搜图片。
 - 引用及直接输入的GIF/视频均抽帧：默认GIF20MB、视频50MB/300秒、每个8帧、总24帧/5附件；只读画面，无音轨识别。必须把抽帧/音轨限制告诉AI；超大/超长/解析失败清楚反馈。FFmpeg使用无shell argv、仅file/pipe协议，临时文件与子进程在完成/取消后清理。不向真实QQ发测试消息。
