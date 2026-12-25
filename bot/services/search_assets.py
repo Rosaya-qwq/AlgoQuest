@@ -18,6 +18,10 @@ MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_IMAGES = 5
 
 
+class DownloadTooLarge(ValueError):
+    pass
+
+
 def public_url(value: object) -> str | None:
     if not isinstance(value, str) or len(value) > 8192 or any(ord(c) < 33 for c in value):
         return None
@@ -74,11 +78,14 @@ async def fetch_public(url: str, *, maximum: int = MAX_IMAGE_BYTES) -> Resource:
                     url = urljoin(url, location)
                     continue
                 response.raise_for_status()
+                declared = response.headers.get('content-length', '')
+                if declared.isdigit() and int(declared) > maximum:
+                    raise DownloadTooLarge('附件超过大小限制。')
                 chunks = bytearray()
                 async for chunk in response.aiter_bytes(chunk_size=65536):
                     chunks.extend(chunk)
                     if len(chunks) > maximum:
-                        raise ValueError('网页或图片超过大小限制。')
+                        raise DownloadTooLarge('附件超过大小限制。')
                 return Resource(url, response.headers.get('content-type', '').split(';', 1)[0].lower(), bytes(chunks))
     raise ValueError('网页跳转次数过多。')
 

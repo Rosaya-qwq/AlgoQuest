@@ -195,6 +195,8 @@ def parse_init_config_args(text: str, *, base: GroupConfig | None = None) -> Ini
         if ":" not in token:
             return None
         key, value = token.split(":", 1)
+        if key == 'ask':
+            key = 'search'
         if key == "min":
             key = "mines"
         if key in parsed:
@@ -247,7 +249,7 @@ def format_group_config(group_id: str | int | None, config: GroupConfig) -> str:
         f"giveup:{config.giveup_count} "
         f"emoji:{_format_enabled(config.emoji_enabled)}"
         + (f" mines:{_format_enabled(config.mines_enabled)}" if group_id is not None else "")
-        + f" search:{_format_enabled(config.search_enabled)}"
+        + f" ask:{_format_enabled(config.search_enabled)}"
     )
 
 

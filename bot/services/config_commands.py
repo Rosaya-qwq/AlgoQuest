@@ -19,8 +19,8 @@ from bot.services.group_config import (
 
 INIT_USAGE = (
     "用法：/initialize algo:enable（只修改指定项）\n"
-    "完整配置：/initialize algo:enable rank:self giveup:2 emoji:disable mines:disable search:disable\n"
-    "支持 algo:enable|disable、rank:self|all、giveup:1-999、emoji:enable|disable、mines:enable|disable（仅群聊，简写 min）、search:enable|disable。"
+    "完整配置：/initialize algo:enable rank:self giveup:2 emoji:disable mines:disable ask:disable\n"
+    "支持 algo:enable|disable、rank:self|all、giveup:1-999、emoji:enable|disable、mines:enable|disable（仅群聊，简写 min）、ask:enable|disable。"
 )
 
 

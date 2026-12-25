@@ -1,7 +1,8 @@
-"""/search: one rendered answer, followed by one merged image forward."""
+"""/ask: one rendered answer and a merged forward of any available attachments."""
 from __future__ import annotations
 
 import asyncio
+import base64
 from pathlib import Path
 import tempfile
 
@@ -19,8 +20,8 @@ from bot.services.message_refs import quoted_message
 from bot.services.permissions import is_bot_self, is_superuser
 from bot.services import web_search
 
-__plugin_meta__ = PluginMetadata(name='联网搜索', description='结合文字和图片搜索，GPT优先，DeepSeek回退。', usage='/search 关键词 [图片]，也可以引用图片。')
-search_cmd = on_command('search', aliases=command_aliases('search','搜索'), priority=5, block=True)
+__plugin_meta__ = PluginMetadata(name='AI问答', description='把问题和附件直接交给AI，可自行联网。', usage='/ask 问题 [附件]，可以引用图片、GIF或视频。')
+search_cmd = on_command('ask', aliases=command_aliases('ask','search','提问','搜索'), priority=5, block=True)
 _active: set[tuple[str,str]] = set()
 
 
@@ -38,40 +39,50 @@ def _images(message: Message) -> list[str]:
     return values
 
 
+def _videos(message: Message) -> list[tuple[str, str]]:
+    return [('video', str(segment.data.get('url') or segment.data.get('file') or '').strip())
+            for segment in message if segment.type == 'video' and (segment.data.get('url') or segment.data.get('file'))]
+
+
 @search_cmd.handle()
 async def handle_search(bot: Bot, event: MessageEvent, args: Message = CommandArg()) -> None:
     if is_bot_self(event) or not (is_superuser(event) or search_enabled_for_event(event)):
         await search_cmd.finish()
     key = (str(bot.self_id),conversation_key(event))
     if key in _active:
-        await search_cmd.finish(_reply(event)+MessageSegment.text('这个会话还有一个搜索没结束，等它返回后再发。'))
+        await search_cmd.finish(_reply(event)+MessageSegment.text('上一个问题还没答完，等它一下。'))
     _active.add(key)
     try:
         values = _images(event.message)
+        media = _videos(event.message)
         quoted = await quoted_message(bot,event)
         if quoted is not None:
             values.extend(_images(quoted))
+            media.extend(_videos(quoted))
         values = list(dict.fromkeys(values))
         query = args.extract_plain_text().strip()
         if not query and quoted is not None:
             query = quoted.extract_plain_text().strip()
-        reply = await web_search.search_web(query,tuple(values))
+        media = list(dict.fromkeys(media))
+        reply = await web_search.search_web(query,tuple(values),**({'media_values':tuple(media)} if media else {}))
+        image_cache: dict[str, bytes] = {}
         with tempfile.TemporaryDirectory(prefix='aq-search-') as temporary:
             try:
-                path = await web_search.render_search_image(reply,Path(temporary)/'answer.png')
+                path = await web_search.render_search_image(reply,Path(temporary)/'answer.png',image_cache=image_cache)
                 image = MessageSegment.image(path.read_bytes())
-                image.data['summary'] = '搜索结果'
+                image.data['summary'] = 'AI回答'
                 await bot.send(event,_reply(event)+image)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 logger.warning('Search answer image failed ({})',type(exc).__name__)
-                await bot.send(event,_reply(event)+MessageSegment.text('搜索结果图暂时没生成出来，先发文字：\n'+reply.text))
-        images = await web_search.collect_relevant_images(reply)
+                await bot.send(event,_reply(event)+MessageSegment.text('这次图片没生成出来，先看文字吧：\n'+reply.text))
+        images = await web_search.collect_images(reply,image_cache=image_cache)
         if images:
             nodes = []
             for index,image in enumerate(images,1):
-                content = Message(MessageSegment.text(f'图片 {index}\n来源：{image.source_url}\n'))+MessageSegment.image(image.data)
+                segment = MessageSegment.video('base64://'+base64.b64encode(image.data).decode('ascii')) if image.kind == 'video' else MessageSegment.image(image.data)
+                content = Message(MessageSegment.text((image.title or f'附件 {index}')+'\n'))+segment
                 nodes.append(MessageSegment.node_custom(int(bot.self_id),app_name(),content))
             try:
                 if isinstance(event,GroupMessageEvent):
@@ -82,19 +93,19 @@ async def handle_search(bot: Bot, event: MessageEvent, args: Message = CommandAr
                 raise
             except Exception as exc:
                 logger.warning('Search image forward failed ({})',type(exc).__name__)
-                await bot.send(event,_reply(event)+MessageSegment.text('搜索结果已发，图片合并转发失败了，稍后再试一下。'))
+                await bot.send(event,_reply(event)+MessageSegment.text('回答发了，不过附件转发没成功，等会儿再试一下吧。'))
         else:
-            await bot.send(event,_reply(event)+MessageSegment.text('这次没找到可发送的相关图片。'))
+            await bot.send(event,_reply(event)+MessageSegment.text('这次没有能发的附件。'))
     except asyncio.CancelledError:
         raise
     except (ValueError,web_search.SearchUnavailable) as exc:
         await bot.send(event,_reply(event)+MessageSegment.text(str(exc)))
     except (httpx.HTTPError,TimeoutError) as exc:
         logger.warning('Search request failed ({})',type(exc).__name__)
-        await bot.send(event,_reply(event)+MessageSegment.text('搜索连接超时或接口暂时不可用，稍后再试一下。'))
+        await bot.send(event,_reply(event)+MessageSegment.text('这次连接没成功，等会儿再问一下吧。'))
     except Exception as exc:
         logger.warning('Search failed ({})',type(exc).__name__)
-        await bot.send(event,_reply(event)+MessageSegment.text('这次搜索没完成，稍后再试一下。'))
+        await bot.send(event,_reply(event)+MessageSegment.text('这次没答完，重新问一下吧。'))
     finally:
         _active.discard(key)
     await search_cmd.finish()

@@ -129,7 +129,7 @@ step 'Install Python, Chinese fonts and OS packages (live apt output)'
 if ! $skip_system_deps; then
     command -v apt-get >/dev/null || { echo 'This installer supports apt-based Ubuntu/Debian. Install OS dependencies yourself and use --skip-system-deps.' >&2; exit 1; }
     as_root apt-get update
-    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv python3-pip ca-certificates curl build-essential fontconfig fonts-noto-cjk fonts-dejavu-core
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv python3-pip ca-certificates curl build-essential fontconfig fonts-noto-cjk fonts-dejavu-core ffmpeg
 else echo 'OS package installation skipped.'; fi
 python_supported() {
     command -v "$1" >/dev/null 2>&1 && "$1" -c 'import sys; sys.exit(0 if (3,11) <= sys.version_info < (4,0) else 1)' >/dev/null 2>&1

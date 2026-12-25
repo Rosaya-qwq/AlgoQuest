@@ -1,0 +1,27 @@
+[
+  {
+    "question": "300块打八折是多少钱？",
+    "context": "普通计算，不需要联网。",
+    "response": {"answer": "240块。$300\\times0.8=240$。", "sources": [], "image_urls": [], "attachments": [], "attachments_requested": false}
+  },
+  {
+    "question": "二分查找为啥是log n？",
+    "context": "普通知识问题，不需要联网。",
+    "response": {"answer": "因为每查一次，剩下的范围就缩小一半。\n\n查$k$次后还剩大约$n/2^k$个位置。缩到1个就能结束，所以$k$大约是$\\log_2 n$，复杂度就是$O(\\log n)$。", "sources": [], "image_urls": [], "attachments": [], "attachments_requested": false}
+  },
+  {
+    "question": "这个GIF里颜色怎么变的？",
+    "context": "本次确实提供了三张按时间排序的GIF抽帧，分别是纯红、纯绿、纯蓝；没有音频。",
+    "response": {"answer": "这几帧里是红色→绿色→蓝色。\n\n这里只能确认抽到的画面，没看到的中间帧不能确定。", "sources": [], "image_urls": [], "attachments": [], "attachments_requested": false}
+  },
+  {
+    "question": "给我几张海泽莉塔的图片",
+    "context": "这是工具不可用的反例：本次原生联网没有成功，也没有拿到任何实际图片地址。不要把此条件当成所有请求的固定情况。工具可用时应自行查找并返回实际附件。",
+    "response": {"answer": "你说的是《白圣女与黑牧师》里的海泽莉塔。\n\n这次没拿到能核实的图片地址，就不乱发了。日文名是ヘーゼリッタ，可以用这个名字配合作品名找。", "sources": [], "image_urls": [], "attachments": [], "attachments_requested": true}
+  },
+  {
+    "question": "今天这个比赛几点开始？",
+    "context": "用户没有给比赛名或附件，也没有其他会话上下文。",
+    "response": {"answer": "你指的是哪场比赛？发一下比赛名或链接吧。", "sources": [], "image_urls": [], "attachments": [], "attachments_requested": false}
+  }
+]

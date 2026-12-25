@@ -244,6 +244,16 @@ try {
         if (-not $PythonExe) { throw 'Python installation finished but Python was not found. Reopen Administrator PowerShell and rerun.' }
     }
     Write-Host "Python: $PythonExe"
+    if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe.exe -ErrorAction SilentlyContinue)) {
+        Write-Host 'Installing FFmpeg for /ask video attachments (live winget output)...'
+        $mediaWinget = Get-Command winget.exe -ErrorAction SilentlyContinue
+        if (-not $mediaWinget) { throw 'Install FFmpeg/ffprobe and add them to the system PATH, then rerun.' }
+        Invoke-Checked $mediaWinget.Source @('install', '--id', 'Gyan.FFmpeg', '--exact', '--scope', 'machine', '--accept-package-agreements', '--accept-source-agreements')
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+        if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe.exe -ErrorAction SilentlyContinue)) {
+            throw 'FFmpeg installation finished but ffmpeg/ffprobe were not found. Reopen Administrator PowerShell and rerun.'
+        }
+    }
 
     $runtimeArguments = @($SupportScript, 'runtime-check')
     if (-not $RebuildVenv) { $runtimeArguments += @('--venv', (Join-Path $ProjectRoot '.venv')) }

@@ -325,7 +325,7 @@ def test_private_admin_creation_is_async_and_reply_has_sorted_text(plugin,game,m
         await asyncio.gather(*pending)
     asyncio.run(run())
     assert bot.call_api.await_count==2
-    assert "已建立" in str(bot.call_api.call_args_list[0].kwargs["message"])
+    assert "建好了" in str(bot.call_api.call_args_list[0].kwargs["message"])
     assert "1. CFy" in str(bot.call_api.call_args.kwargs["message"])
     assert all(segment.type=="text" for segment in bot.call_api.call_args.kwargs["message"])
 

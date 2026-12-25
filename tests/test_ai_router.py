@@ -309,6 +309,23 @@ def test_search_attaches_images_without_enabling_codex_local_or_web_tools():
 def test_other_ai_tasks_cannot_enable_search_or_attach_images(kind):
     with pytest.raises(ValueError):
         asyncio.run(ai.route_completion(kind=kind,system='',prompt='',fallback=AsyncMock(),images=('data:image/jpeg;base64,AAAA',)))
+    with pytest.raises(ValueError):
+        asyncio.run(ai.route_completion(kind=kind,system='',prompt='',fallback=AsyncMock(),web_search=True))
+
+
+def test_native_web_events_are_allowed_only_in_question_threads():
+    rpc=ai.CodexRPC(web_search=True);rpc.workspace=SimpleNamespace(name='/tmp/isolated')
+    rpc.request=AsyncMock(side_effect=[{'thread':{'id':'t'}},{'turn':{'id':'u'}}])
+    rpc.events=[
+        {'method':'item/completed','params':{'threadId':'t','item':{'id':'web','type':'webSearch','action':{'type':'search','query':'question'}}}},
+        {'method':'item/completed','params':{'threadId':'t','item':{'id':'final','type':'agentMessage','text':'{"answer":"found"}'}}},
+        {'method':'turn/completed','params':{'threadId':'t','turn':{'id':'u','status':'completed'}}},
+    ]
+    assert asyncio.run(rpc.complete(system='policy',prompt='question',json_output=True,model='gpt-6.3-astra',effort='xhigh'))=='{"answer":"found"}'
+    assert rpc.web_search_calls==1
+    config=rpc.request.call_args_list[0].args[1]
+    assert config['config']['web_search']=='live' and config['sandbox']=='read-only'
+    assert config['config']['tools']['web_search']['context_size']=='high'
 
 
 def test_contest_defaults_to_gpt_without_flash_first(gpt,monkeypatch):

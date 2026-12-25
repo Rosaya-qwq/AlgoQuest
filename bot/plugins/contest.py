@@ -584,7 +584,7 @@ async def handle_contest(bot: Bot,event: MessageEvent,args: Message=CommandArg()
                 await contest_cmd.finish()
             spec=parse_contest_spec(text)
             record=store.create_contest(spec,bot_id=str(bot.self_id),creator_id=uid)
-            await _private_text(bot,uid,f"{spec.name} 已建立，ID {store.contest_id(record)}。正在随机选题，准备好后发题单。")
+            await _private_text(bot,uid,f"{spec.name} 建好了，ID {store.contest_id(record)}。我先随机选题，选好后把题单发给你。")
             _track(record["id"],_prepare(bot,record))
         elif len(parts)==1:
             cid=store.resolve_id(parts[0],bot_id=str(bot.self_id))
