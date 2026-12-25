@@ -37,7 +37,7 @@ Vlab如果额外要求平台账号，请在终端按其提示登录；不要把�
 .venv/bin/python -m scripts.ai_setup install-codex
 ```
 
-默认安装官方 npm 最新稳定版。指定版本可用 `install-codex --codex-version 0.180.0`。安装器校验 SHA-512 并试运行新程序的 `--version`，通过后才替换。
+默认安装官方 npm 最新稳定版。指定版本可用 `install-codex --codex-version 0.180.0`。安装器校验 SHA-512，检查主程序和配套的 `codex-code-mode-host`，通过后才替换。
 
 当 `GPT_ENABLED=true` 且使用项目自带 Codex 时，Bot 默认每 24 小时在后台检查一次新版本。检查时间保存在 `.private/codex-update.checked`，重启后继续计时。更新失败保留旧版，下一周期再试。若要固定版本，把 `GPT_CODEX_AUTO_UPDATE` 设为 `false`。独立安装在别处的 Codex 不会被自动修改。
 
@@ -141,6 +141,14 @@ GPT_HTTP_PROXY=
 `status` 成功只说明本地有登录信息，不代表当前网络能访问OpenAI。`quota`/`test` 超时应检查该机器的网络和 `.env` 的 `GPT_HTTP_PROXY`。
 
 本机已配置的代理只在本机有效；地址保存在不入Git的 `.env` 中。服务器已使用自己的本机代理，不是直接访问你电脑的127.0.0.1；如手动换代理，需要改服务器自己的配置。不要把代理节点或登录文件上传Git；本项目普通同步也不会传 `.private/`。
+
+### GPT 能回答但一直没有搜索事件
+
+先检查 `.private/bin/` 里是否有同一发行包的 `codex` 和 `codex-code-mode-host`（Windows 带 `.exe`）。缺少后者时，普通问答仍可能成功，Astra 的原生搜索却无法启动。重新执行 `.venv/bin/python -m scripts.ai_setup install-codex` 能一起安装两者。启用自动更新时，检查到当前稳定版缺少辅助程序也会补装。
+
+### 用 systemd 保持项目代理在线
+
+需要独立托管代理时，可以把 `.venv/bin/python -m scripts.ai_setup proxy-serve` 作为前台服务，以 Bot 账号从项目根目录运行，设置 `Restart=on-failure` 并让它先于 Bot 启动。此命令只监听本机，端口已被占用时会退出。节点文件仍放在原来的私有目录，无需把账号或代理配置写进服务文件。已有常驻代理时，Bot 和安装工具会复用它。
 
 ## 官方参考
 

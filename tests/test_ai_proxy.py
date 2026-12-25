@@ -89,3 +89,19 @@ def test_failed_proxy_does_not_expose_node_contents(private_node,monkeypatch):
     monkeypatch.setattr(proxy.subprocess,'Popen',Mock(return_value=SimpleNamespace(pid=1,poll=lambda:1)))
     with pytest.raises(proxy.ProxyFailure,match='proxy_exited') as error:proxy.ensure_proxy()
     assert 'synthetic-node-secret' not in str(error.value)
+
+
+def test_service_runs_in_foreground_and_refuses_to_replace_a_listener(private_node,monkeypatch):
+    from scripts import ai_setup
+    monkeypatch.setattr(proxy,'_listening',Mock(side_effect=[True,False]))
+    replace=Mock()
+    monkeypatch.setattr(proxy.os,'execv',replace)
+    with pytest.raises(proxy.ProxyFailure,match='port_already_in_use'):
+        ai_setup.main(['proxy-serve'])
+    replace.assert_not_called()
+    assert ai_setup.main(['proxy-serve'])==0
+    replace.assert_called_once()
+    exe,argv=replace.call_args.args
+    state=json.loads((private_node/'.private/proxy/process.json').read_text())
+    assert exe==argv[0] and state=={'pid':os.getpid(),'command':argv}
+    assert 'synthetic-node-secret' not in ' '.join(argv)

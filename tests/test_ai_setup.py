@@ -84,17 +84,22 @@ def test_trial_checks_reserve_and_only_performs_one_short_request(monkeypatch,al
     else:complete.assert_not_awaited()
 
 
-@pytest.mark.parametrize('failure',['checksum','version','url','replace',None])
+@pytest.mark.parametrize('failure',['checksum','version','url','replace','missing_host','broken_host',None])
 def test_official_codex_install_verifies_package_before_replacing(monkeypatch,tmp_path,failure):
     monkeypatch.setattr(updates,'PRIVATE_DIR',tmp_path)
     target=updates._target()
     target.parent.mkdir()
     target.write_bytes(b'old version')
+    host=updates._host(target)
+    host.write_bytes(b'old host')
     raw=io.BytesIO()
     with tarfile.open(fileobj=raw,mode='w:gz') as archive:
         body=b'fixture binary'
         member=tarfile.TarInfo('package/vendor/platform/bin/'+target.name);member.size=len(body)
         archive.addfile(member,io.BytesIO(body))
+        if failure!='missing_host':
+            member=tarfile.TarInfo('package/vendor/platform/bin/'+host.name);member.size=len(b'new host')
+            archive.addfile(member,io.BytesIO(b'new host'))
     content=raw.getvalue()
     digest=base64.b64encode(hashlib.sha512(b'other' if failure=='checksum' else content).digest()).decode()
     tarball=updates.REGISTRY+'/-/codex-0.180.0-linux-x64.tgz'
@@ -113,16 +118,29 @@ def test_official_codex_install_verifies_package_before_replacing(monkeypatch,tm
         assert target.read_bytes()==b'old version'
         return '0.179.0' if failure=='version' else '0.180.0'
     monkeypatch.setattr(updates,'_installed',staged_version)
+    def check_host(path):
+        assert path!=host and path.read_bytes()==b'new host'
+        if failure=='broken_host':
+            raise RuntimeError('host cannot launch')
+    monkeypatch.setattr(updates,'_check_host',check_host)
     if failure=='replace':
-        monkeypatch.setattr(updates.os,'replace',Mock(side_effect=PermissionError()))
+        real_replace=updates.os.replace
+        def fail_second_replace(source,dest):
+            if dest==target:
+                assert host.read_bytes()==b'new host'
+                raise PermissionError()
+            real_replace(source,dest)
+        monkeypatch.setattr(updates.os,'replace',fail_second_replace)
     if failure:
         with pytest.raises(PermissionError if failure=='replace' else RuntimeError):
             setup.install_codex('latest')
         assert target.read_bytes()==b'old version'
+        assert host.read_bytes()==b'old host'
     else:
         setup.install_codex('latest')
         assert target.read_bytes()==body
-    assert list(target.parent.iterdir())==[target]
+        assert host.read_bytes()==b'new host'
+    assert set(target.parent.iterdir())=={target,host}
 
 
 @pytest.fixture
@@ -133,6 +151,7 @@ def auto_update(monkeypatch,tmp_path):
     target=updates._target()
     target.parent.mkdir()
     target.write_bytes(b'old')
+    updates._host(target).write_bytes(b'old host')
     monkeypatch.setenv('GPT_CODEX_COMMAND',str(target))
     monkeypatch.setattr(updates,'_installed',Mock(return_value='0.99.0'))
     monkeypatch.setattr(updates,'ensure_proxy',Mock())
@@ -160,6 +179,13 @@ def test_daily_check_never_reinstalls_or_downgrades(auto_update,current):
     updates._installed.return_value=current
     updates.check_once()
     updates._install.assert_not_called()
+
+
+def test_daily_check_repairs_missing_web_search_host(auto_update):
+    updates._installed.return_value='0.180.0'
+    updates._host(auto_update).unlink()
+    updates.check_once()
+    updates._install.assert_called_once()
 
 
 @pytest.mark.parametrize('setting',['GPT_ENABLED','GPT_CODEX_AUTO_UPDATE','GPT_CODEX_COMMAND'])

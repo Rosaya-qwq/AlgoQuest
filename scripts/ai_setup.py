@@ -9,7 +9,7 @@ import subprocess
 import httpx
 from bot.services.ai_router import (CodexFailure,CodexRPC,codex_command,codex_environment,codex_home,subscription_quota)
 from bot.services.ai_router import model_for_task,effort_for_task
-from bot.services.ai_proxy import ensure_proxy, ProxyFailure
+from bot.services.ai_proxy import ensure_proxy, serve_proxy, ProxyFailure
 from bot.services.codex_update import install_codex
 
 
@@ -46,11 +46,14 @@ async def trial(profile='practice'):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['install-codex','login','logout','switch-account','status','quota','test'])
+    parser.add_argument('action',choices=['install-codex','login','logout','switch-account','status','quota','test','proxy-serve'])
     parser.add_argument('--browser',action='store_true',help='Use browser callback login instead of device auth')
     parser.add_argument('--codex-version',default='latest')
     parser.add_argument('--profile',choices=['practice','contest'],default='practice',help='Select practice or contest GPT profile for the test action')
     args=parser.parse_args(argv)
+    if args.action=='proxy-serve':
+        serve_proxy()
+        return 0
     if args.action in {'install-codex','login','switch-account','quota','test'}:
         state=ensure_proxy()
         if state!='disabled':print('本地代理：'+('已自动启动' if state=='started' else '已在运行，直接复用'),flush=True)

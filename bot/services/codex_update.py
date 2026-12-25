@@ -32,6 +32,15 @@ def _target() -> Path:
     return PRIVATE_DIR / 'bin' / ('codex.exe' if os.name == 'nt' else 'codex')
 
 
+def _host(target: Path) -> Path:
+    return target.with_name('codex-code-mode-host' + target.suffix)
+
+
+def _check_host(host: Path) -> None:
+    subprocess.run([str(host), '--help'], check=True, timeout=10, env=ai_router.codex_environment(),
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def _number(version: str) -> tuple[int, ...]:
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         raise ValueError('Expected a stable Codex version')
@@ -59,11 +68,11 @@ def _install(client: httpx.Client, version: str) -> None:
     """Only replace the executable after verifying the official archive and binary."""
     _number(version)
     target = _target()
-    system = {'Linux': 'linux', 'Windows': 'win32', 'Darwin': 'darwin'}[platform.system()]
+    system = {'Linux': 'linux', 'Windows': 'win32', 'Darwin': 'darwin'}.get(platform.system())
     machine = platform.machine().lower()
     arch = {'arm64': 'arm64', 'aarch64': 'arm64', 'amd64': 'x64', 'x86_64': 'x64'}.get(machine)
-    if not arch:
-        raise RuntimeError('Unsupported Codex architecture')
+    if not system or not arch:
+        raise RuntimeError('Unsupported Codex platform')
     release = f'{version}-{system}-{arch}'
     dist = _metadata(client, release)['dist']
     url = f'{REGISTRY}/-/codex-{release}.tgz'
@@ -82,16 +91,44 @@ def _install(client: httpx.Client, version: str) -> None:
         if dist['integrity'] != 'sha512-' + base64.b64encode(digest.digest()).decode():
             raise RuntimeError('Codex package checksum mismatch')
         staged = Path(tmp) / target.name
+        helper = _host(staged)
+        # Astra uses this companion for native search even with shell access disabled.
         with tarfile.open(package, 'r:gz') as archive:
-            matches = [item for item in archive if item.isfile() and item.name.endswith('/bin/' + target.name)]
-            if len(matches) != 1:
-                raise RuntimeError('Unexpected Codex archive layout')
-            with archive.extractfile(matches[0]) as source, staged.open('wb') as output:
-                shutil.copyfileobj(source, output, length=256 * 1024)
-        staged.chmod(0o755)
+            for item in archive:
+                if not item.isfile():
+                    continue
+                for path in (staged, helper):
+                    if not item.name.endswith('/bin/' + path.name):
+                        continue
+                    with archive.extractfile(item) as source, path.open('xb') as output:
+                        shutil.copyfileobj(source, output, length=256 * 1024)
+                    path.chmod(0o755)
+        if not staged.is_file() or (_number(version) >= (0, 180, 0) and not helper.is_file()):
+            raise RuntimeError('Incomplete Codex archive')
         if _installed(staged) != version:
             raise RuntimeError('Codex version check failed')
+        if helper.exists():
+            _check_host(helper)
+            _replace_pair(staged, target)
+        else:
+            os.replace(staged, target)
+
+
+def _replace_pair(staged: Path, target: Path) -> None:
+    """Keep the original host if the CLI cannot be replaced, e.g. on Windows."""
+    host = _host(target)
+    backup = staged.parent / 'previous-host'
+    if host.exists():
+        os.link(host, backup)
+    os.replace(_host(staged), host)
+    try:
         os.replace(staged, target)
+    except BaseException:
+        if backup.exists():
+            os.replace(backup, host)
+        else:
+            host.unlink(missing_ok=True)
+        raise
 
 
 def install_codex(version: str) -> None:
@@ -126,7 +163,8 @@ def check_once() -> float:
         ensure_proxy()
         with _client() as client:
             latest = _metadata(client, 'latest')['version']
-            if _number(latest) > _number(current):
+            repair = latest == current and _number(current) >= (0, 180, 0) and not _host(target).is_file()
+            if _number(latest) > _number(current) or repair:
                 logger.info('Updating project Codex from {} to {}', current, latest)
                 _install(client, latest)
                 logger.info('Project Codex {} ready for new requests', latest)

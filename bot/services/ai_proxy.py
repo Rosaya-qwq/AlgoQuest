@@ -100,6 +100,18 @@ def _command(port: int,directory: Path) -> list[str]:
     return [executable,'-d',str(directory),'-f',str(config)]
 
 
+def serve_proxy() -> None:
+    """Run the project proxy in the foreground for a service manager."""
+    host, port = _endpoint()
+    directory = _private_directory()
+    with private_lock(directory / 'startup.lock'):
+        if _listening(host, port):
+            raise ProxyFailure('proxy_port_already_in_use')
+        command = _command(port, directory)
+        _write_private(directory / 'process.json', {'pid': os.getpid(), 'command': command})
+        os.execv(command[0], command)
+
+
 def ensure_proxy() -> str:
     """Return disabled/reused/started. Never stop or replace a port's owner."""
     if not enabled():return 'disabled'
